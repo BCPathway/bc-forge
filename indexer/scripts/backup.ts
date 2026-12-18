@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
 
 /**
  * Database backup utility for the BC Forge indexer.
@@ -23,42 +24,32 @@
  *   tsx scripts/backup.ts --database sqlite --filename my-backup.gz
  */
 
-import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import {
+  link,
   mkdir,
   mkdtemp,
-  rename,
   rm,
-  stat,
+  writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
-import { createGzip, gunzip } from "node:zlib";
+import { createGzip } from "node:zlib";
 import { pipeline } from "node:stream/promises";
+import {
+  inspectArchive, postgresConnection, runCommand, verifySqlite, waitForCommand,
+  type BackupMetadata, type DatabaseType,
+} from "./backup-format";
 
 /* -------------------------------------------------------------------------- */
 /* Types                                                                      */
 /* -------------------------------------------------------------------------- */
 
-type DatabaseType = "postgres" | "sqlite";
-
 interface BackupOptions {
   database: DatabaseType;
   outputDirectory: string;
   filename?: string;
-}
-
-interface BackupMetadata {
-  version: 1;
-  database: DatabaseType;
-  filename: string;
-  createdAt: string;
-  compression: "gzip";
-  checksumAlgorithm: "sha256";
-  checksum: string;
-  sizeBytes: number;
 }
 
 interface CliOptions {
@@ -202,121 +193,8 @@ function createDefaultFilename(database: DatabaseType): string {
 }
 
 function validateFilename(filename: string): void {
-  if (filename.includes("/") || filename.includes("\\")) {
-    throw new Error("Backup filename must not contain directory separators.");
-  }
-
-  if (!filename.endsWith(".gz")) {
-    throw new Error("Backup filename must end with .gz");
-  }
-
-  if (filename.trim().length === 0) {
-    throw new Error("Backup filename cannot be empty.");
-  }
-}
-
-function assertExecutableAvailable(command: string): Promise<void> {
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(command, ["--version"], {
-      stdio: "ignore",
-    });
-
-    child.once("error", (error) => {
-      reject(
-        new Error(
-          `Required executable "${command}" is unavailable: ${error.message}`,
-        ),
-      );
-    });
-
-    child.once("close", (code) => {
-      if (code === 0 || code === null) {
-        resolvePromise();
-        return;
-      }
-
-      // Some CLI tools don't support --version consistently.
-      resolvePromise();
-    });
-  });
-}
-
-function runCommand(
-  command: string,
-  args: string[],
-  options: {
-    env?: NodeJS.ProcessEnv;
-    cwd?: string;
-  } = {},
-): Promise<void> {
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(command, args, {
-      stdio: ["ignore", "inherit", "inherit"],
-      env: options.env ?? process.env,
-      cwd: options.cwd,
-    });
-
-    child.once("error", (error) => {
-      reject(
-        new Error(`Failed to start ${command}: ${error.message}`),
-      );
-    });
-
-    child.once("close", (code, signal) => {
-      if (code === 0) {
-        resolvePromise();
-        return;
-      }
-
-      reject(
-        new Error(
-          `${command} failed (exit code: ${code ?? "null"}, signal: ${signal ?? "none"})`,
-        ),
-      );
-    });
-  });
-}
-
-async function calculateSha256(filePath: string): Promise<string> {
-  const hash = createHash("sha256");
-
-  await pipeline(
-    createReadStream(filePath),
-    async function* (source) {
-      for await (const chunk of source) {
-        hash.update(chunk);
-        yield chunk;
-      }
-    },
-    async function* (source) {
-      for await (const chunk of source) {
-        yield chunk;
-      }
-    },
-  );
-
-  return hash.digest("hex");
-}
-
-async function verifyGzip(filePath: string): Promise<void> {
-  // Fully decompress the file to validate gzip structure.
-  await pipeline(
-    createReadStream(filePath),
-    gunzip(),
-    async function* (source) {
-      for await (const _chunk of source) {
-        // Consume the entire stream to force integrity checks.
-      }
-    },
-  );
-}
-
-async function fileExists(filePath: string): Promise<boolean> {
-  try {
-    await stat(filePath);
-    return true;
-  } catch {
-    return false;
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.gz$/.test(filename)) {
+    throw new Error("Use a .gz backup filename containing only letters, digits, dots, underscores or dashes");
   }
 }
 
@@ -331,60 +209,18 @@ async function createPostgresDump(outputPath: string): Promise<void> {
     throw new Error(`${DATABASE_URL_ENV} is required for PostgreSQL backups.`);
   }
 
-  await assertExecutableAvailable("pg_dump");
-
-  const temporaryDump = `${outputPath}.partial`;
-
+  const { database, env } = postgresConnection(databaseUrl);
+  const child = spawn("pg_dump", ["--no-owner", "--no-privileges", "--format=plain", "--no-password", "--dbname", database], {
+    stdio: ["ignore", "pipe", "inherit"],
+    env,
+  });
+  const completion = waitForCommand(child);
+  const compression = pipeline(child.stdout, createGzip({ level: 9 }), createWriteStream(outputPath, { flags: "wx", mode: 0o600 }));
   try {
-    // Use plain SQL output. pg_dump writes to stdout.
-    const child = spawn(
-      "pg_dump",
-      [
-        "--no-owner",
-        "--no-privileges",
-        "--format=plain",
-        "--dbname",
-        databaseUrl,
-      ],
-      {
-        stdio: ["ignore", "pipe", "inherit"],
-      },
-    );
-
-    const gzipStream = createGzip({
-      level: 9,
-    });
-
-    const outputStream = createWriteStream(temporaryDump, {
-      flags: "wx",
-    });
-
-    const processPromise = new Promise<void>((resolvePromise, reject) => {
-      child.once("error", reject);
-
-      child.once("close", (code, signal) => {
-        if (code === 0) {
-          resolvePromise();
-          return;
-        }
-
-        reject(
-          new Error(
-            `pg_dump failed (exit code: ${code ?? "null"}, signal: ${signal ?? "none"})`,
-          ),
-        );
-      });
-    });
-
-    await Promise.all([
-      pipeline(child.stdout, gzipStream, outputStream),
-      processPromise,
-    ]);
-
-    await verifyGzip(temporaryDump);
-    await rename(temporaryDump, outputPath);
+    await Promise.all([compression, completion]);
   } catch (error) {
-    await rm(temporaryDump, { force: true }).catch(() => undefined);
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await Promise.allSettled([compression, completion]);
     throw error;
   }
 }
@@ -393,102 +229,23 @@ async function createPostgresDump(outputPath: string): Promise<void> {
 /* SQLite backup                                                             */
 /* -------------------------------------------------------------------------- */
 
-async function createSqliteDump(outputPath: string): Promise<void> {
+async function createSqliteDump(outputPath: string, snapshotPath: string): Promise<void> {
   const sqlitePath = process.env[SQLITE_PATH_ENV];
 
   if (!sqlitePath) {
     throw new Error(`${SQLITE_PATH_ENV} is required for SQLite backups.`);
   }
 
-  const resolvedSqlitePath = resolve(sqlitePath);
-
-  if (!(await fileExists(resolvedSqlitePath))) {
-    throw new Error(`SQLite database not found: ${resolvedSqlitePath}`);
-  }
-
-  await assertExecutableAvailable("sqlite3");
-
-  const temporaryDatabase = `${outputPath}.sqlite.partial`;
-  const temporaryCompressed = `${outputPath}.partial`;
-
-  try {
-    // Use SQLite's backup command instead of copying an active database file.
-    await runCommand("sqlite3", [
-      resolvedSqlitePath,
-      `.backup '${temporaryDatabase.replace(/'/g, "''")}'`,
-    ]);
-
-    if (!(await fileExists(temporaryDatabase))) {
-      throw new Error("SQLite backup command completed but no backup was created.");
-    }
-
-    // Compress the completed snapshot.
-    await pipeline(
-      createReadStream(temporaryDatabase),
-      createGzip({ level: 9 }),
-      createWriteStream(temporaryCompressed, { flags: "wx" }),
-    );
-
-    await verifyGzip(temporaryCompressed);
-    await rename(temporaryCompressed, outputPath);
-  } catch (error) {
-    await rm(temporaryDatabase, { force: true }).catch(() => undefined);
-    await rm(temporaryCompressed, { force: true }).catch(() => undefined);
-    throw error;
-  } finally {
-    await rm(temporaryDatabase, { force: true }).catch(() => undefined);
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/* Backup metadata                                                            */
-/* -------------------------------------------------------------------------- */
-
-async function createMetadata(
-  database: DatabaseType,
-  filename: string,
-  backupPath: string,
-): Promise<BackupMetadata> {
-  const fileStats = await stat(backupPath);
-  const checksum = await calculateSha256(backupPath);
-
-  return {
-    version: 1,
-    database,
-    filename,
-    createdAt: new Date().toISOString(),
-    compression: "gzip",
-    checksumAlgorithm: "sha256",
-    checksum,
-    sizeBytes: fileStats.size,
-  };
-}
-
-async function writeMetadata(
-  metadata: BackupMetadata,
-  outputDirectory: string,
-  filename: string,
-): Promise<void> {
-  const metadataPath = join(
-    outputDirectory,
-    `${filename}.metadata.json`,
+  await runCommand("sqlite3", [
+    "-batch", "-bail", "-readonly", resolve(sqlitePath),
+    `VACUUM INTO '${snapshotPath.replaceAll("'", "''")}'`,
+  ]);
+  await verifySqlite(snapshotPath);
+  await pipeline(
+    createReadStream(snapshotPath),
+    createGzip({ level: 9 }),
+    createWriteStream(outputPath, { flags: "wx", mode: 0o600 }),
   );
-
-  const temporaryPath = `${metadataPath}.partial`;
-
-  try {
-    await pipeline(
-      async function* () {
-        yield JSON.stringify(metadata, null, 2);
-      },
-      createWriteStream(temporaryPath, { flags: "wx" }),
-    );
-
-    await rename(temporaryPath, metadataPath);
-  } catch (error) {
-    await rm(temporaryPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -507,29 +264,37 @@ export async function createBackup(
   await mkdir(outputDirectory, { recursive: true });
 
   const backupPath = join(outputDirectory, filename);
-
-  if (await fileExists(backupPath)) {
-    throw new Error(`Backup already exists; refusing to overwrite: ${backupPath}`);
-  }
+  const temporaryDirectory = await mkdtemp(join(outputDirectory, ".indexer-backup-"));
+  const archive = join(temporaryDirectory, "backup.gz");
+  const snapshot = join(temporaryDirectory, "backup.sqlite");
+  const manifest = join(temporaryDirectory, "manifest.json");
 
   console.log(`Starting ${database} backup...`);
 
   try {
     if (database === "postgres") {
-      await createPostgresDump(backupPath);
+      await createPostgresDump(archive);
     } else {
-      await createSqliteDump(backupPath);
+      await createSqliteDump(archive, snapshot);
     }
 
-    await verifyGzip(backupPath);
-
-    const metadata = await createMetadata(
+    const metadata: BackupMetadata = {
+      version: 1,
       database,
       filename,
-      backupPath,
-    );
-
-    await writeMetadata(metadata, outputDirectory, filename);
+      createdAt: new Date().toISOString(),
+      compression: "gzip",
+      checksumAlgorithm: "sha256",
+      ...(await inspectArchive(archive)),
+    };
+    await writeFile(manifest, JSON.stringify(metadata, null, 2), { flag: "wx", mode: 0o600 });
+    await link(archive, backupPath);
+    try {
+      await link(manifest, `${backupPath}.metadata.json`);
+    } catch (error) {
+      await rm(backupPath);
+      throw error;
+    }
 
     console.log("Backup completed successfully.");
     console.log(`Backup file: ${backupPath}`);
@@ -537,13 +302,8 @@ export async function createBackup(
     console.log(`SHA-256: ${metadata.checksum}`);
 
     return metadata;
-  } catch (error) {
-    // Avoid retaining an incomplete backup.
-    await rm(backupPath, { force: true }).catch(() => undefined);
-    await rm(`${backupPath}.partial`, { force: true }).catch(() => undefined);
-    await rm(`${backupPath}.metadata.json.partial`, { force: true }).catch(() => undefined);
-
-    throw error;
+  } finally {
+    await rm(temporaryDirectory, { recursive: true, force: true });
   }
 }
 
@@ -570,7 +330,7 @@ async function main(): Promise<void> {
   await createBackup(options);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   main().catch((error: unknown) => {
     const message =
       error instanceof Error ? error.message : String(error);
