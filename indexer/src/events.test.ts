@@ -1,4 +1,4 @@
-import test, { afterEach } from 'node:test';
+import test, { afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   deliverIndexerEventToWebhooks,
@@ -6,10 +6,16 @@ import {
   type IndexerEvent,
 } from './events';
 import { setPrismaClientFactoryForTests } from './lib/prisma';
+import { setWebhookDnsResolverForTests } from './lib/urlSafety';
+
+beforeEach(() => {
+  setWebhookDnsResolverForTests(async () => [{ address: '93.184.216.34', family: 4 }]);
+});
 
 afterEach(() => {
   setWebhookFetchForTests();
   setPrismaClientFactoryForTests();
+  setWebhookDnsResolverForTests();
 });
 
 test('registered webhook receives the same event payload and retries once after failure', async () => {
@@ -65,4 +71,29 @@ test('successful webhook delivery is not retried', async () => {
   });
 
   assert.equal(calls, 1);
+});
+
+test('webhook delivery blocks DNS-rebound internal IPv6 targets at delivery time', async () => {
+  setWebhookDnsResolverForTests(async () => [{ address: 'fc00::1', family: 6 }]);
+  setPrismaClientFactoryForTests(
+    () =>
+      ({
+        webhook: {
+          findMany: async () => [{ id: 'hook-3', url: 'https://rebound.example.test/hook' }],
+        },
+      }) as never,
+  );
+
+  let calls = 0;
+  setWebhookFetchForTests(async () => {
+    calls += 1;
+    return new Response(null, { status: 204 });
+  });
+
+  await deliverIndexerEventToWebhooks({
+    type: 'mint',
+    data: { id: 'mint-2', to: 'GABC', amount: '10', ledger: 125 },
+  });
+
+  assert.equal(calls, 0);
 });

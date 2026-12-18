@@ -74,11 +74,13 @@ export function isInternalIp(address: string): boolean {
     // IPv4-mapped forms: ::ffff:127.0.0.1 etc.
     const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
     if (mapped) return isInternalIp(mapped[1]);
-    // Unique local fc00::/7 and link-local fe80::/10.
-    const first = Number.parseInt(lower.slice(0, 2), 16);
+    // Unique local fc00::/7, link-local fe80::/10, and multicast ff00::/8.
+    const firstHextet = lower.startsWith("::") ? "0" : lower.split(":")[0];
+    const first = Number.parseInt(firstHextet, 16);
     if (Number.isFinite(first)) {
       if ((first & 0xfe00) === 0xfc00) return true;
       if ((first & 0xffc0) === 0xfe80) return true;
+      if ((first & 0xff00) === 0xff00) return true;
     }
     return false;
   }

@@ -13,30 +13,39 @@ generator client {
 
 model Mint {
   id        String   @id @default(uuid())
+  eventId   String   @unique
   to        String
   amount    String
   ledger    Int
-  txHash    String   @unique
+  txHash    String
   createdAt DateTime @default(now())
+
+  @@index([txHash])
 }
 
 model Transfer {
   id        String   @id @default(uuid())
+  eventId   String   @unique
   from      String
   to        String
   amount    String
   ledger    Int
-  txHash    String   @unique
+  txHash    String
   createdAt DateTime @default(now())
+
+  @@index([txHash])
 }
 
 model Burn {
   id        String   @id @default(uuid())
+  eventId   String   @unique
   from      String
   amount    String
   ledger    Int
-  txHash    String   @unique
+  txHash    String
   createdAt DateTime @default(now())
+
+  @@index([txHash])
 }
 
 /// Yield-vault and wrapper `deposit` events.
@@ -44,62 +53,76 @@ model Burn {
 /// schema version that is not stored.
 model VaultDeposit {
   id        String   @id @default(uuid())
+  eventId   String   @unique
   caller    String
   assets    String
   shares    String
   ledger    Int
-  txHash    String   @unique
+  txHash    String
   createdAt DateTime @default(now())
+
+  @@index([txHash])
 }
 
 /// Wrapper `wrap` and `unwrap` events.
 /// `kind` is the topic. `amount` is the input and `resultAmount` is the output.
 model WrapperUpdate {
   id           String   @id @default(uuid())
+  eventId      String   @unique
   kind         String
   caller       String
   amount       String
   resultAmount String
   ledger       Int
-  txHash       String   @unique
+  txHash       String
   createdAt    DateTime @default(now())
+
+  @@index([txHash])
 }
 
 /// Vesting `v_rel` events: tokens released to a beneficiary.
 model VestingClaim {
   id          String   @id @default(uuid())
+  eventId     String   @unique
   beneficiary String
   amount      String
   ledger      Int
-  txHash      String   @unique
+  txHash      String
   createdAt   DateTime @default(now())
+
+  @@index([txHash])
 }
 
 /// Split `pyo_succ` events: a successful invoice payout.
 model SplitDistribution {
-  id         String   @id @default(uuid())
-  invoiceId  String
-  recipient  String
-  amount     String
-  ledger     Int
-  txHash     String   @unique
-  createdAt  DateTime @default(now())
+  id        String   @id @default(uuid())
+  eventId   String   @unique
+  invoiceId String
+  recipient String
+  amount    String
+  ledger    Int
+  txHash    String
+  createdAt DateTime @default(now())
+
+  @@index([txHash])
 }
 
 model SplitFailure {
   id         String   @id @default(uuid())
+  eventId    String   @unique
   invoiceId  String
   recipient  String
   amount     String
   retryCount Int      @default(0)
   resolved   Boolean  @default(false)
   ledger     Int
-  txHash     String   @unique
+  txHash     String
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
   @@index([invoiceId])
   @@index([recipient])
+  @@index([txHash])
 }
 
 /// Aggregate holder balances, maintained transactionally by the indexer as
@@ -147,19 +170,25 @@ model Webhook {
 
 model VaultWithdrawal {
   id        String   @id @default(uuid())
+  eventId   String   @unique
   caller    String
   shares    String
   assets    String
   ledger    Int
-  txHash    String   @unique
+  txHash    String
   createdAt DateTime @default(now())
+
+  @@index([txHash])
 }
 
 model VaultClaim {
   id        String   @id @default(uuid())
+  eventId   String   @unique
   caller    String
   amount    String
   ledger    Int
-  txHash    String   @unique
+  txHash    String
   createdAt DateTime @default(now())
+
+  @@index([txHash])
 }

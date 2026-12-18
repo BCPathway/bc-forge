@@ -19,6 +19,7 @@ import {
   onMint,
   onTransfer,
   onVaultDeposit,
+  subscribeEvents,
 } from './events';
 
 describe('EVENT_SCHEMA_VERSION', () => {
@@ -180,9 +181,15 @@ describe('Poll-based listeners (#928)', () => {
     const mintValueScVal = xdr.ScVal.scvVec([
       xdr.ScVal.scvString('GADMIN'),
       xdr.ScVal.scvString('GTO'),
-      xdr.ScVal.scvI128(new xdr.Int128Parts({ lo: xdr.Uint64.fromString('100'), hi: xdr.Int64.fromString('0') })),
-      xdr.ScVal.scvI128(new xdr.Int128Parts({ lo: xdr.Uint64.fromString('100'), hi: xdr.Int64.fromString('0') })),
-      xdr.ScVal.scvI128(new xdr.Int128Parts({ lo: xdr.Uint64.fromString('100'), hi: xdr.Int64.fromString('0') })),
+      xdr.ScVal.scvI128(
+        new xdr.Int128Parts({ lo: xdr.Uint64.fromString('100'), hi: xdr.Int64.fromString('0') }),
+      ),
+      xdr.ScVal.scvI128(
+        new xdr.Int128Parts({ lo: xdr.Uint64.fromString('100'), hi: xdr.Int64.fromString('0') }),
+      ),
+      xdr.ScVal.scvI128(
+        new xdr.Int128Parts({ lo: xdr.Uint64.fromString('100'), hi: xdr.Int64.fromString('0') }),
+      ),
       xdr.ScVal.scvU32(1),
     ]);
 
@@ -234,7 +241,9 @@ describe('Poll-based listeners (#928)', () => {
     const xferVal = xdr.ScVal.scvVec([
       xdr.ScVal.scvString('GFROM'),
       xdr.ScVal.scvString('GTO'),
-      xdr.ScVal.scvI128(new xdr.Int128Parts({ lo: xdr.Uint64.fromString('250'), hi: xdr.Int64.fromString('0') })),
+      xdr.ScVal.scvI128(
+        new xdr.Int128Parts({ lo: xdr.Uint64.fromString('250'), hi: xdr.Int64.fromString('0') }),
+      ),
       xdr.ScVal.scvU32(1),
     ]);
 
@@ -277,8 +286,12 @@ describe('Poll-based listeners (#928)', () => {
     const depositTopic = xdr.ScVal.scvSymbol('deposit');
     const depositVal = xdr.ScVal.scvVec([
       xdr.ScVal.scvString('GCALLER'),
-      xdr.ScVal.scvI128(new xdr.Int128Parts({ lo: xdr.Uint64.fromString('500'), hi: xdr.Int64.fromString('0') })),
-      xdr.ScVal.scvI128(new xdr.Int128Parts({ lo: xdr.Uint64.fromString('500'), hi: xdr.Int64.fromString('0') })),
+      xdr.ScVal.scvI128(
+        new xdr.Int128Parts({ lo: xdr.Uint64.fromString('500'), hi: xdr.Int64.fromString('0') }),
+      ),
+      xdr.ScVal.scvI128(
+        new xdr.Int128Parts({ lo: xdr.Uint64.fromString('500'), hi: xdr.Int64.fromString('0') }),
+      ),
       xdr.ScVal.scvU32(1),
     ]);
 
@@ -314,5 +327,139 @@ describe('Poll-based listeners (#928)', () => {
     });
 
     unsub();
+  });
+
+  it('onMint delivers multiple mint events emitted in the same transaction (#1570)', async () => {
+    const mintTopic = xdr.ScVal.scvSymbol('mint');
+    const makeMintVal = (to: string) =>
+      xdr.ScVal.scvVec([
+        xdr.ScVal.scvString('GADMIN'),
+        xdr.ScVal.scvString(to),
+        xdr.ScVal.scvI128(
+          new xdr.Int128Parts({ lo: xdr.Uint64.fromString('100'), hi: xdr.Int64.fromString('0') }),
+        ),
+        xdr.ScVal.scvI128(
+          new xdr.Int128Parts({ lo: xdr.Uint64.fromString('100'), hi: xdr.Int64.fromString('0') }),
+        ),
+        xdr.ScVal.scvI128(
+          new xdr.Int128Parts({ lo: xdr.Uint64.fromString('200'), hi: xdr.Int64.fromString('0') }),
+        ),
+        xdr.ScVal.scvU32(1),
+      ]);
+
+    const mockServer = {
+      getLatestLedger: jest.fn(async () => ({ sequence: 10 })),
+      getEvents: jest.fn(async () => ({
+        latestLedger: 10,
+        events: [
+          {
+            id: 'ev-batch-1',
+            txHash: 'shared_batch_tx',
+            ledger: 10,
+            contractId: 'C123',
+            topic: [mintTopic],
+            value: makeMintVal('GALICE'),
+          },
+          {
+            id: 'ev-batch-2',
+            txHash: 'shared_batch_tx',
+            ledger: 10,
+            contractId: 'C123',
+            topic: [mintTopic],
+            value: makeMintVal('GBOB'),
+          },
+        ],
+      })),
+    };
+
+    const mintCallback = jest.fn();
+    const unsub = await onMint('http://localhost:8000', 'C123', mintCallback, {
+      pollingIntervalMs: 50,
+      startLedger: 10,
+      server: mockServer as any,
+    });
+
+    await new Promise((r) => setTimeout(r, 90));
+    expect(mintCallback).toHaveBeenCalledTimes(2);
+    expect(mintCallback.mock.calls[0][1]).toMatchObject({ to: 'GALICE' });
+    expect(mintCallback.mock.calls[1][1]).toMatchObject({ to: 'GBOB' });
+    unsub();
+  });
+
+  it('subscribeEvents paginates cursors without skipping same-ledger events and clears timer on unsubscribe (#1570)', async () => {
+    const xferTopic = xdr.ScVal.scvSymbol('xfer');
+    const makeXferVal = (to: string) =>
+      xdr.ScVal.scvVec([
+        xdr.ScVal.scvString('GFROM'),
+        xdr.ScVal.scvString(to),
+        xdr.ScVal.scvI128(
+          new xdr.Int128Parts({ lo: xdr.Uint64.fromString('50'), hi: xdr.Int64.fromString('0') }),
+        ),
+        xdr.ScVal.scvU32(1),
+      ]);
+
+    const mockServer = {
+      getLatestLedger: jest.fn(async () => ({ sequence: 20 })),
+      getEvents: jest.fn(async (req: Record<string, unknown>) => {
+        if (req.cursor === 'page-2') {
+          return {
+            latestLedger: 20,
+            events: [
+              {
+                id: 'ev-2',
+                txHash: 'tx-2',
+                ledger: 20,
+                contractId: 'C123',
+                topic: [xferTopic],
+                value: makeXferVal('GBOB'),
+              },
+            ],
+            cursor: 'page-2',
+          };
+        }
+        if (req.startLedger === 20) {
+          return {
+            latestLedger: 20,
+            events: [
+              {
+                id: 'ev-1',
+                txHash: 'tx-1',
+                ledger: 20,
+                contractId: 'C123',
+                topic: [xferTopic],
+                value: makeXferVal('GALICE'),
+              },
+            ],
+            cursor: 'page-2',
+          };
+        }
+        return { latestLedger: 21, events: [] };
+      }),
+    };
+
+    const callback = jest.fn();
+    const unsub = await subscribeEvents('http://localhost:8000', 'C123', callback, {
+      pollingIntervalMs: 50,
+      startLedger: 20,
+      server: mockServer as any,
+    });
+
+    await new Promise((r) => setTimeout(r, 90));
+    expect(callback).toHaveBeenCalledTimes(2);
+    unsub();
+
+    const callsAfterUnsub = mockServer.getEvents.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 120));
+    expect(mockServer.getEvents.mock.calls.length).toBe(callsAfterUnsub);
+  });
+
+  it('constructs HTTP SorobanRpc.Server without throwing on http:// URLs (#1570)', async () => {
+    // subscribeEvents with an http:// URL should not throw "allowHttp is required"
+    await expect(
+      subscribeEvents('http://127.0.0.1:1', 'C123', () => {}, {
+        startLedger: 1,
+        pollingIntervalMs: 5000,
+      }).then((u) => u()),
+    ).resolves.toBeUndefined();
   });
 });

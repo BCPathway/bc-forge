@@ -47,7 +47,9 @@ export async function runIndexer() {
 
   // 2. Continuous loop
   while (true) {
-    try {
+    const eventId = resolveEventId(event);
+
+  try {
       const currentLedger = (await server.getLatestLedger()).sequence;
 
       setLatestNetworkLedger(currentLedger);
@@ -105,18 +107,14 @@ export async function runIndexer() {
         );
       }
 
-      const response = await server.getEvents({
-        startLedger: startLedger,
+      const events = await fetchWindowEvents(
+        server,
+        startLedger,
         endLedger,
-        filters: [
-          {
-            type: "contract",
-            contractIds: [CONTRACT_ID as string],
-          },
-        ],
-      });
+        CONTRACT_ID as string,
+      );
 
-      for (const event of response.events) {
+      for (const event of events) {
         await processEvent(event);
       }
 
@@ -150,6 +148,60 @@ export async function runIndexer() {
       await new Promise((resolve) => setTimeout(resolve, 5000));
     }
   }
+}
+
+/**
+ * Fetch all contract events in `[startLedger, endLedger]` by following
+ * Soroban RPC `cursor` pagination until the window is exhausted (#1567).
+ */
+export async function fetchWindowEvents(
+  server: Pick<SorobanRpc.Server, "getEvents">,
+  startLedger: number,
+  endLedger: number,
+  contractId: string,
+): Promise<SorobanRpc.Api.EventResponse[]> {
+  const filters: SorobanRpc.Api.EventFilter[] = [
+    {
+      type: "contract",
+      contractIds: [contractId],
+    },
+  ];
+
+  const collected: SorobanRpc.Api.EventResponse[] = [];
+  let cursor: string | undefined;
+
+  while (true) {
+    const response = await server.getEvents(
+      cursor ? { cursor, filters } : { startLedger, endLedger, filters },
+    );
+
+    const pageEvents = response.events ?? [];
+    for (const event of pageEvents) {
+      if (event.ledger > endLedger) {
+        return collected;
+      }
+      collected.push(event);
+    }
+
+    if (
+      pageEvents.length === 0 ||
+      !response.cursor ||
+      response.cursor === cursor
+    ) {
+      break;
+    }
+    cursor = response.cursor;
+  }
+
+  return collected;
+}
+
+function resolveEventId(event: SorobanRpc.Api.EventResponse): string {
+  const id = (event as { id?: unknown }).id;
+  if (typeof id === "string" && id.length > 0) {
+    return id;
+  }
+  return event.txHash;
 }
 
 /**
@@ -233,7 +285,7 @@ function scValString(value: unknown): string {
 
 /**
  * Persist a non-token event row. These families do not change holder or
- * supply aggregates. A duplicate `txHash` is rejected by the unique index.
+ * supply aggregates. A duplicate `eventId` is rejected by the unique index.
  */
 async function persistIndexedRow(
   client: PrismaClient,
@@ -257,6 +309,8 @@ export async function processEvent(
   const topic = scValToNative(event.topic[0] as any);
   const data = event.value as any;
 
+  const eventId = resolveEventId(event);
+
   try {
     // Event schema version (#924): as of schema version 1, every token event
     // data tuple ends with a trailing `version: u32` field (currently 1).
@@ -278,6 +332,7 @@ export async function processEvent(
           database,
           "mint",
           {
+            eventId,
             to: decoded[1],
             amount: decoded[2].toString(),
             ledger: event.ledger,
@@ -305,6 +360,7 @@ export async function processEvent(
           database,
           "burn",
           {
+            eventId,
             from: decoded[0],
             amount: decoded[1].toString(),
             ledger: event.ledger,
@@ -333,6 +389,7 @@ export async function processEvent(
           database,
           "transfer",
           {
+            eventId,
             from: decoded[0],
             to: decoded[1],
             amount: decoded[2].toString(),
@@ -361,6 +418,7 @@ export async function processEvent(
           database,
           "transfer",
           {
+            eventId,
             from: decoded[1],
             to: decoded[2],
             amount: decoded[3].toString(),
@@ -381,6 +439,7 @@ export async function processEvent(
         // yield_vault `deposit`: (caller, assets, shares)
         // wrapper `deposit`: (caller, assets, shares, version)
         const row = await persistIndexedRow(database, "vaultDeposit", {
+          eventId,
           caller: scValString(decoded[0]),
           assets: scValString(decoded[1]),
           shares: scValString(decoded[2]),
@@ -397,6 +456,7 @@ export async function processEvent(
         const decoded = scValToNative(data as any);
         // wrapper `wrap`: (caller, amount, wrapped_amount)
         const row = await persistIndexedRow(database, "wrapperUpdate", {
+          eventId,
           kind: "wrap",
           caller: scValString(decoded[0]),
           amount: scValString(decoded[1]),
@@ -414,6 +474,7 @@ export async function processEvent(
         const decoded = scValToNative(data as any);
         // wrapper `unwrap`: (caller, wrapped_amount, underlying_amount)
         const row = await persistIndexedRow(database, "wrapperUpdate", {
+          eventId,
           kind: "unwrap",
           caller: scValString(decoded[0]),
           amount: scValString(decoded[1]),
@@ -431,6 +492,7 @@ export async function processEvent(
         const decoded = scValToNative(data as any);
         // vesting `v_rel`: (beneficiary, amount)
         const row = await persistIndexedRow(database, "vestingClaim", {
+          eventId,
           beneficiary: scValString(decoded[0]),
           amount: scValString(decoded[1]),
           ledger: event.ledger,
@@ -446,6 +508,7 @@ export async function processEvent(
         const decoded = scValToNative(data as any);
         // split `pyo_succ` data: (invoice_id, recipient, amount)
         const row = await persistIndexedRow(database, "splitDistribution", {
+          eventId,
           invoiceId: scValString(decoded[0]),
           recipient: scValString(decoded[1]),
           amount: scValString(decoded[2]),
@@ -470,6 +533,7 @@ export async function processEvent(
       case "withdrw": {
         const decoded = scValToNative(data as any);
         const row = await persistIndexedRow(database, "vaultWithdrawal", {
+          eventId,
           caller: scValString(decoded[0]),
           shares: scValString(decoded[1]),
           assets: scValString(decoded[2]),
@@ -486,6 +550,7 @@ export async function processEvent(
       case "w_claim": {
         const decoded = scValToNative(data as any);
         const row = await persistIndexedRow(database, "vaultClaim", {
+          eventId,
           caller: scValString(decoded[0]),
           amount: scValString(decoded[2]),
           ledger: event.ledger,
@@ -505,9 +570,10 @@ export async function processEvent(
         const retryCount = Number(decoded[3] ?? 0);
         const delegate = (database as any).splitFailure;
         const row = await delegate.upsert({
-          where: { txHash: event.txHash },
+          where: { eventId },
           update: { retryCount, resolved: false },
           create: {
+            eventId,
             invoiceId,
             recipient,
             amount,
