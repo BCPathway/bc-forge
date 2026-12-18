@@ -22,5 +22,11 @@ export {
   designTokenStyle,
   designTokenValue,
   designTokens,
+  highContrast,
 } from "./theme";
-export type { DesignToken, DesignTokenKind, DesignTokenMap } from "./theme";
+export type {
+  ColorScheme,
+  DesignToken,
+  DesignTokenKind,
+  DesignTokenMap,
+} from "./theme";
