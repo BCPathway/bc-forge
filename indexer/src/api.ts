@@ -4,6 +4,9 @@ import express, {
   type Response,
 } from "express";
 import { timingSafeEqual } from "node:crypto";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { Prisma } from "@prisma/client";
 import { getPrismaClient } from "./lib/prisma";
 import { logger } from "./lib/logger";
 import {
@@ -202,8 +205,8 @@ function buildMintWhere(
 function buildTransferWhere(
   address: string | undefined,
   fromLedger: number | undefined,
-): Record<string, unknown> | undefined {
-  const andConditions: Record<string, unknown>[] = [];
+): Prisma.TransferWhereInput | undefined {
+  const andConditions: Prisma.TransferWhereInput[] = [];
   if (address !== undefined) {
     andConditions.push({ OR: [{ from: address }, { to: address }] });
   }
@@ -214,6 +217,67 @@ function buildTransferWhere(
     return undefined;
   }
   return andConditions.length === 1 ? andConditions[0] : { AND: andConditions };
+}
+
+function csvTextCell(value: string): string {
+  const safe = /^[\t\r\n]|^\s*[=+\-@]/.test(value) ? `'${value}` : value;
+  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+}
+
+async function exportTransfers(req: Request, res: Response): Promise<void> {
+  const address = req.query.address;
+  if (typeof address !== "string" || address.trim().length === 0) {
+    res.status(400).json({ error: "address is required" });
+    return;
+  }
+  const fromLedger = parseFromLedger(req.query);
+  if (fromLedger === null) {
+    res.status(400).json({
+      error: "Invalid from_ledger: must be a non-negative integer",
+    });
+    return;
+  }
+
+  const transfers = getPrismaClient().transfer;
+  const where = buildTransferWhere(address, fromLedger);
+  const readPage = (after?: string) =>
+    transfers.findMany({
+      where,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: MAX_LIMIT,
+      ...(after === undefined ? {} : { cursor: { id: after }, skip: 1 }),
+    });
+
+  const firstPage = await readPage();
+  async function* rows() {
+    yield "from,to,amount_base_units,ledger,tx_hash,indexed_at\r\n";
+    let page = firstPage;
+    while (page.length > 0) {
+      for (const row of page) {
+        if (!/^-?\d+$/.test(row.amount)) {
+          throw new Error("Cannot export a transfer with an invalid amount");
+        }
+        yield [
+          csvTextCell(row.from),
+          csvTextCell(row.to),
+          row.amount,
+          row.ledger,
+          csvTextCell(row.txHash),
+          row.createdAt.toISOString(),
+        ].join(",") + "\r\n";
+      }
+
+      const last = page.at(-1);
+      if (page.length < MAX_LIMIT || last === undefined || res.destroyed) {
+        return;
+      }
+      page = await readPage(last.id);
+    }
+  }
+
+  res.attachment("transfers.csv");
+  res.set({ "content-type": "text/csv; charset=utf-8", "cache-control": "no-store" });
+  await pipeline(Readable.from(rows()), res);
 }
 
 /**
@@ -538,6 +602,8 @@ export function createApiRouter(
       await handlePaginatedList(req, res, getPrismaClient().transfer, where);
     }),
   );
+
+  router.get("/transfers/export.csv", asyncHandler(exportTransfers));
 
   /**
    * GET /burns
