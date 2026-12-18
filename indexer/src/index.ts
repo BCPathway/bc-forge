@@ -1,10 +1,12 @@
 import express from 'express';
 import { runIndexer } from './indexer';
-import apiRouter, { jsonErrorHandler } from './api';
+import { createApiRouter, jsonErrorHandler } from './api';
+import { createGraphQLRouter } from './graphql/index';
 import { healthHandler } from './health';
 import { healthzHandler } from './healthz';
 import { versionHandler } from './version';
 import { disconnectPrismaClient } from './lib/prisma';
+import { createApiRateLimiter } from './lib/rateLimit';
 import { logFatalIndexerError, logShutdown, logStartup } from './lib/lifecycle';
 import dotenv from 'dotenv';
 
@@ -12,11 +14,13 @@ dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const apiRateLimiter = createApiRateLimiter();
 
+app.use('/graphql', createGraphQLRouter(apiRateLimiter));
 app.use(express.json());
 
 // API Layer
-app.use('/api/v1', apiRouter);
+app.use('/api/v1', createApiRouter({}, apiRateLimiter));
 
 // Health/readiness probe — outside the /api/v1 router and unauthenticated
 // so hosting probes never need the API token.

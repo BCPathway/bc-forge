@@ -75,6 +75,36 @@ model VestingClaim {
   createdAt   DateTime @default(now())
 }
 
+/// Snapshot recorded by the vesting contract's `v_create` event.
+model VestingSchedule {
+  id          String   @id @default(uuid())
+  scheduleId  String   @unique
+  beneficiary String
+  amount      String
+  cliffLedger BigInt
+  endLedger   BigInt
+  revocable   Boolean
+  ledger      Int
+  txHash      String
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt, id])
+  @@index([ledger])
+}
+
+/// Snapshot recorded by the split contract's `inv_crtd` event.
+model SplitInvoice {
+  id          String   @id @default(uuid())
+  invoiceId   String   @unique
+  totalAmount String
+  ledger      Int
+  txHash      String
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt, id])
+  @@index([ledger])
+}
+
 /// Split `pyo_succ` events: a successful invoice payout.
 model SplitDistribution {
   id         String   @id @default(uuid())

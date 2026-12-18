@@ -23,21 +23,21 @@ type Row = Record<string, unknown> & { txHash?: string };
 
 /**
  * In-memory stand-in for the Prisma delegates these events write.
- * A second insert with the same txHash raises P2002, matching the unique index.
+ * A second insert with the same unique key raises P2002.
  */
 function memoryDatabase() {
   const tables = new Map<string, Map<string, Row>>();
 
-  const delegate = (name: string) => ({
+  const delegate = (name: string, key = 'txHash') => ({
     create: async ({ data }: { data: Row }) => {
       const rows = tables.get(name) ?? new Map<string, Row>();
-      const txHash = data.txHash as string;
-      if (rows.has(txHash)) {
+      const unique = data[key] as string;
+      if (rows.has(unique)) {
         const error = new Error('unique constraint') as Error & { code: string };
         error.code = 'P2002';
         throw error;
       }
-      rows.set(txHash, data);
+      rows.set(unique, data);
       tables.set(name, rows);
       return data;
     },
@@ -50,6 +50,8 @@ function memoryDatabase() {
     vaultDeposit: delegate('vaultDeposit'),
     wrapperUpdate: delegate('wrapperUpdate'),
     vestingClaim: delegate('vestingClaim'),
+    vestingSchedule: delegate('vestingSchedule', 'scheduleId'),
+    splitInvoice: delegate('splitInvoice', 'invoiceId'),
     splitDistribution: delegate('splitDistribution'),
   };
 }
@@ -143,6 +145,33 @@ test('does not invent a rate-limit row when no contract topic is emitted', async
   await processEvent(contractEvent('rate_limit', ['GADDR', 'mint', '1'], 'rl-tx'), database as never);
 
   assert.equal(database.tables.size, 0);
+});
+
+test('indexes creation snapshots with lossless ids and distinct records within a transaction', async () => {
+  const db = memoryDatabase();
+  const schedule = contractEvent(
+    'v_create', [18446744073709551615n, 'GBENEFICIARY', 1000000000000000000000n,
+      42, 4294967295, true], 'vesting-tx',
+  );
+  await processEvent(schedule, db as never);
+  await processEvent(schedule, db as never);
+  await processEvent(contractEvent('inv_crtd', [7n, 123n], 'split-tx'), db as never);
+  await processEvent(contractEvent('inv_crtd', [8n, 456n], 'split-tx'), db as never);
+
+  assert.deepEqual([...db.tables.get('vestingSchedule')!.values()], [{
+    scheduleId: '18446744073709551615',
+    beneficiary: 'GBENEFICIARY',
+    amount: '1000000000000000000000',
+    cliffLedger: 42n,
+    endLedger: 4294967295n,
+    revocable: true,
+    ledger: 42,
+    txHash: 'vesting-tx',
+  }]);
+  assert.deepEqual([...db.tables.get('splitInvoice')!.values()], [
+    { invoiceId: '7', totalAmount: '123', ledger: 42, txHash: 'split-tx' },
+    { invoiceId: '8', totalAmount: '456', ledger: 42, txHash: 'split-tx' },
+  ]);
 });
 
 test('lists the new event families beside /mints', async () => {
