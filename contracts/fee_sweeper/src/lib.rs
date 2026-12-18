@@ -51,16 +51,24 @@ enum DataKey {
     LastSweep(Address),
 }
 
+/// Errors returned by the fee sweeper contract.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[contracterror]
 #[repr(u32)]
 pub enum SweeperError {
+    /// The contract has already been initialized.
     AlreadyInitialized = 1,
+    /// The admin or sweep configuration has not been initialized.
     NotInitialized = 2,
+    /// The treasury's share exceeds 10,000 basis points.
     InvalidSplit = 3,
+    /// The minimum sweep threshold must be positive.
     InvalidThreshold = 4,
+    /// The token balance is below the minimum sweep threshold.
     BelowThreshold = 5,
+    /// A caller who is not a keeper retried before the minimum ledger interval elapsed.
     RateLimited = 6,
+    /// The caller is not the configured admin.
     Unauthorized = 7,
 }
 

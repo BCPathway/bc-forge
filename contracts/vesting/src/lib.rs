@@ -84,17 +84,26 @@ pub struct VestingInfo {
     pub revoked: bool,
 }
 
+/// Errors returned by the vesting contract.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[contracterror]
 #[repr(u32)]
 pub enum VestingError {
+    /// The contract has already been initialized.
     AlreadyInitialized = 1,
+    /// The contract has not been initialized.
     NotInitialized = 2,
+    /// The amount is not positive, or adding it would overflow the schedule total.
     InvalidAmount = 3,
+    /// The vesting duration must be greater than zero.
     InvalidDuration = 4,
+    /// The specified cliff occurs after the vesting end.
     CliffAfterEnd = 5,
+    /// The vesting schedule was not found.
     ScheduleNotFound = 6,
+    /// The vesting schedule is not revocable.
     NotRevocable = 7,
+    /// The vesting schedule has already been revoked.
     AlreadyRevoked = 8,
     /// Milestone tranches were supplied out of ledger order (#918).
     MilestonesNotSorted = 9,
