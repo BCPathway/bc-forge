@@ -134,6 +134,8 @@ export async function reconcileLedgerCursor(
     prisma.mint.deleteMany({ where: { ledger: { gt: rewindLedger } } }),
     prisma.burn.deleteMany({ where: { ledger: { gt: rewindLedger } } }),
     prisma.transfer.deleteMany({ where: { ledger: { gt: rewindLedger } } }),
+    prisma.vestingSchedule.deleteMany({ where: { ledger: { gt: rewindLedger } } }),
+    prisma.splitInvoice.deleteMany({ where: { ledger: { gt: rewindLedger } } }),
     prisma.indexedLedger.deleteMany({ where: { ledger: { gt: rewindLedger } } }),
     prisma.lastIndexedLedger.upsert({
       where: { id: 1 },

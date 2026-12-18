@@ -70,8 +70,8 @@ export function requireApiToken(
   next();
 }
 
-const DEFAULT_LIMIT = 50;
-const MAX_LIMIT = 100;
+export const DEFAULT_LIMIT = 50;
+export const MAX_LIMIT = 100;
 
 type PaginatedDelegate = {
   // Prisma model delegates expose a generic findMany signature. The loose
@@ -406,12 +406,13 @@ export function jsonErrorHandler(
  */
 export function createApiRouter(
   options: ApiRateLimiterOptions = {},
+  limiter = createApiRateLimiter(options),
 ): express.Router {
   const router = express.Router();
 
   // Applies to every route below. Routes added by other modules before this
   // point would be counted too, but this router owns all of `/api/v1`.
-  router.use(createApiRateLimiter(options));
+  router.use(limiter);
 
   // Every route also requires the configured bearer token.
   router.use(requireApiToken);

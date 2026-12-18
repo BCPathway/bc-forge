@@ -102,6 +102,34 @@ Requests with a missing or incorrect token receive HTTP `401` with
 is registered outside the authenticated router and stays public so uptime
 probes keep working.
 
+## GraphQL
+
+`POST /graphql` accepts a single read-only GraphQL operation in a JSON body.
+It uses the same bearer token and shared per-IP request quota as `/api/v1`.
+
+```bash
+curl http://localhost:3000/graphql \
+  -H "Authorization: Bearer $INDEXER_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"query":"{ token { id totalSupply } holders(limit: 10) { nodes { address balance } nextCursor } transfers(limit: 10) { nodes { amount sender { address balance } recipient { address balance } } nextCursor } }"}'
+```
+
+In addition to `token`, `holder`, `holders`, and `transfers`, the schema exposes
+`vestingSchedules`, `vestingClaims`, `splitInvoice`, `splitInvoices`, and
+`splitDistributions`. List fields return `nodes` and `nextCursor`; pass the
+cursor back with the same filters to read the next page. Pages default to 50
+rows and are capped at 100. Requests are limited to 100 KiB, 1,000 query
+tokens, 10 root fields, 200 expanded selections, and 12 levels of nesting.
+HTTP batching and GraphiQL are disabled.
+
+Amounts are exact decimal strings. The indexer still follows a single
+`CONTRACT_ID`; `token.totalSupply` is null until a supply event is indexed,
+and transfer holder links represent current, not historical, balances. The
+new vesting schedule and split invoice fields read creation snapshots from
+`v_create` and `inv_crtd` events. Apply the Prisma migration before upgrading;
+events before the current cursor are not retroactively backfilled. A split
+distribution with no indexed invoice has a null `invoice` link.
+
 ## Vault, wrapper, vesting, and split events
 
 These families are decoded from the contract topics below and listed with the
