@@ -18,6 +18,9 @@ model Mint {
   ledger    Int
   txHash    String   @unique
   createdAt DateTime @default(now())
+
+  @@index([ledger])
+  @@index([createdAt, id])
 }
 
 model Transfer {
@@ -28,6 +31,9 @@ model Transfer {
   ledger    Int
   txHash    String   @unique
   createdAt DateTime @default(now())
+
+  @@index([ledger])
+  @@index([createdAt, id])
 }
 
 model Burn {
@@ -37,6 +43,9 @@ model Burn {
   ledger    Int
   txHash    String   @unique
   createdAt DateTime @default(now())
+
+  @@index([ledger])
+  @@index([createdAt, id])
 }
 
 /// Yield-vault and wrapper `deposit` events.
@@ -50,6 +59,9 @@ model VaultDeposit {
   ledger    Int
   txHash    String   @unique
   createdAt DateTime @default(now())
+
+  @@index([ledger])
+  @@index([createdAt, id])
 }
 
 /// Wrapper `wrap` and `unwrap` events.
@@ -63,6 +75,9 @@ model WrapperUpdate {
   ledger       Int
   txHash       String   @unique
   createdAt    DateTime @default(now())
+
+  @@index([ledger])
+  @@index([createdAt, id])
 }
 
 /// Vesting `v_rel` events: tokens released to a beneficiary.
@@ -73,6 +88,9 @@ model VestingClaim {
   ledger      Int
   txHash      String   @unique
   createdAt   DateTime @default(now())
+
+  @@index([ledger])
+  @@index([createdAt, id])
 }
 
 /// Split `pyo_succ` events: a successful invoice payout.
@@ -84,6 +102,9 @@ model SplitDistribution {
   ledger     Int
   txHash     String   @unique
   createdAt  DateTime @default(now())
+
+  @@index([ledger])
+  @@index([createdAt, id])
 }
 
 model SplitFailure {
@@ -100,6 +121,8 @@ model SplitFailure {
 
   @@index([invoiceId])
   @@index([recipient])
+  @@index([ledger])
+  @@index([createdAt, id])
 }
 
 /// Aggregate holder balances, maintained transactionally by the indexer as
@@ -143,6 +166,39 @@ model Webhook {
   id        String   @id @default(uuid())
   url       String   @unique
   createdAt DateTime @default(now())
+
+  deliveries WebhookDelivery[]
+}
+
+/// Webhook deliveries awaiting retry. `dead` rows form the dead-letter queue.
+model WebhookDelivery {
+  id            String   @id @default(uuid())
+  webhookId     String
+  webhook       Webhook  @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  eventType     String
+  payload       String
+  attempts      Int
+  status        String
+  lastError     String?
+  nextAttemptAt DateTime
+  createdAt     DateTime @default(now())
+
+  @@index([status, nextAttemptAt])
+}
+
+/// Total supply at the end of a UTC day. `ledger` is the indexed ledger the
+/// row was computed at.
+model DailySupplySnapshot {
+  day    DateTime @id
+  supply String
+  ledger Int
+}
+
+/// Distinct active addresses per UTC day.
+model DailyActiveUsers {
+  day         DateTime @id
+  activeUsers Int
+  ledger      Int
 }
 
 model VaultWithdrawal {
@@ -153,6 +209,9 @@ model VaultWithdrawal {
   ledger    Int
   txHash    String   @unique
   createdAt DateTime @default(now())
+
+  @@index([ledger])
+  @@index([createdAt, id])
 }
 
 model VaultClaim {
@@ -162,4 +221,7 @@ model VaultClaim {
   ledger    Int
   txHash    String   @unique
   createdAt DateTime @default(now())
+
+  @@index([ledger])
+  @@index([createdAt, id])
 }

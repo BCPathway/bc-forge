@@ -751,3 +751,10 @@ event is missing.
 - Implementing a handler for a waived event requires removing its waiver (stale
   waivers also fail the check).
 - Self-test: `python3 -m unittest scripts/test_check_event_parity.py` (covers mock omissions).
+
+## Range filters, retries, daily analytics and rollback
+
+- List endpoints accept `from_ledger`, `to_ledger`, `start_time`, `end_time` (ISO 8601), `cursor` and `limit` (max 100). `/holders` does not accept the time parameters. Event rows are dated by ledger close time; rows ingested before this behaviour keep their ingestion time.
+- A webhook delivery that fails twice is queued in `WebhookDelivery` and retried after 30s, 60s and 120s (five attempts in total). Exhausted or permanently rejected (4xx other than 408 and 429) deliveries stay there with `status = 'dead'`. Delivery is at-least-once and unordered, and assumes a single indexer instance.
+- `GET /api/v1/analytics/daily?from=YYYY-MM-DD&to=YYYY-MM-DD` returns total supply and active addresses per finished UTC day. The rollup job runs at startup and hourly.
+- On a ledger hash mismatch, all indexed events, supply points and daily rows after the last common ledger are deleted and affected holder balances are rebuilt.

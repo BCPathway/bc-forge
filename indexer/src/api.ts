@@ -3,6 +3,7 @@ import express, {
   type Request,
   type Response,
 } from "express";
+import { z } from "zod";
 import { timingSafeEqual } from "node:crypto";
 import { getPrismaClient } from "./lib/prisma";
 import { logger } from "./lib/logger";
@@ -297,6 +298,68 @@ function buildSupplyPointWhere(
   return { ledger: { gte: fromLedger } };
 }
 
+const MAX_LEDGER = 2_147_483_647;
+const ledgerParam = z
+  .string()
+  .regex(/^\d+$/, "must be a non-negative integer")
+  .transform(Number)
+  .pipe(z.number().max(MAX_LEDGER));
+const timeParam = z.iso.datetime({
+  offset: true,
+  error: "must be an ISO 8601 timestamp",
+});
+const rangeSchema = z.object({
+  to_ledger: ledgerParam.optional(),
+  start_time: timeParam.optional(),
+  end_time: timeParam.optional(),
+});
+
+/** Column that `start_time` and `end_time` apply to, or `null` if unsupported. */
+type TimeField = "createdAt" | "timestamp" | null;
+
+/**
+ * Validate the upper ledger bound and the time window. Returns the extra Prisma
+ * conditions, or an error message for a 400.
+ */
+function parseRange(
+  query: Request["query"],
+  timeField: TimeField,
+): { conditions: Record<string, unknown>[] } | { error: string } {
+  const parsed = rangeSchema.safeParse(query);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]!;
+    return { error: `Invalid ${String(issue.path[0])}: ${issue.message}` };
+  }
+  const { to_ledger, start_time, end_time } = parsed.data;
+  const conditions: Record<string, unknown>[] = [];
+
+  if (to_ledger !== undefined) {
+    const fromLedger = parseFromLedger(query);
+    if (typeof fromLedger === "number" && fromLedger > to_ledger) {
+      return { error: "from_ledger must not be greater than to_ledger" };
+    }
+    conditions.push({ ledger: { lte: to_ledger } });
+  }
+
+  if (start_time !== undefined || end_time !== undefined) {
+    if (timeField === null) {
+      return {
+        error: "start_time and end_time are not supported on this endpoint",
+      };
+    }
+    const gte = start_time === undefined ? undefined : new Date(start_time);
+    const lte = end_time === undefined ? undefined : new Date(end_time);
+    if (gte && lte && gte > lte) {
+      return { error: "start_time must not be after end_time" };
+    }
+    conditions.push({
+      [timeField]: { ...(gte ? { gte } : {}), ...(lte ? { lte } : {}) },
+    });
+  }
+
+  return { conditions };
+}
+
 /**
  * Shared cursor-paginated list handler.
  *
@@ -313,6 +376,7 @@ async function handlePaginatedList(
   res: Response,
   delegate: PaginatedDelegate,
   where?: Record<string, unknown>,
+  timeField: TimeField = "createdAt",
 ): Promise<void> {
   const limit = parseLimit(req.query);
   if (limit === null) {
@@ -320,6 +384,14 @@ async function handlePaginatedList(
     return;
   }
   const cursor = parseCursor(req.query);
+  const range = parseRange(req.query, timeField);
+  if ("error" in range) {
+    res.status(400).json({ error: range.error });
+    return;
+  }
+  if (range.conditions.length > 0) {
+    where = { AND: [...(where ? [where] : []), ...range.conditions] };
+  }
 
   let rows: Array<{ id: string }>;
   try {
@@ -678,7 +750,13 @@ export function createApiRouter(
         return;
       }
       const where = buildHolderWhere(address, fromLedger);
-      await handlePaginatedList(req, res, getPrismaClient().holder, where);
+      await handlePaginatedList(
+        req,
+        res,
+        getPrismaClient().holder,
+        where,
+        null,
+      );
     }),
   );
 
@@ -700,7 +778,73 @@ export function createApiRouter(
         return;
       }
       const where = buildSupplyPointWhere(fromLedger);
-      await handlePaginatedList(req, res, getPrismaClient().supplyPoint, where);
+      await handlePaginatedList(
+        req,
+        res,
+        getPrismaClient().supplyPoint,
+        where,
+        "timestamp",
+      );
+    }),
+  );
+
+  /**
+   * GET /analytics/daily
+   * Precomputed total supply and active users per UTC day, newest first.
+   */
+  router.get(
+    "/analytics/daily",
+    asyncHandler(async (req, res) => {
+      const limit = parseLimit(req.query);
+      if (limit === null) {
+        res
+          .status(400)
+          .json({ error: "Invalid limit: must be an integer >= 1" });
+        return;
+      }
+      const parsed = z
+        .object({
+          from: z.iso.date().optional(),
+          to: z.iso.date().optional(),
+        })
+        .safeParse(req.query);
+      if (!parsed.success) {
+        res
+          .status(400)
+          .json({ error: "Invalid from or to: expected YYYY-MM-DD" });
+        return;
+      }
+      const { from, to } = parsed.data;
+      if (from && to && from > to) {
+        res.status(400).json({ error: "from must not be after to" });
+        return;
+      }
+
+      const prisma = getPrismaClient();
+      const users = await prisma.dailyActiveUsers.findMany({
+        where: {
+          day: {
+            ...(from ? { gte: new Date(from) } : {}),
+            ...(to ? { lte: new Date(to) } : {}),
+          },
+        },
+        orderBy: { day: "desc" },
+        take: limit,
+      });
+      const supplies = await prisma.dailySupplySnapshot.findMany({
+        where: { day: { in: users.map((row) => row.day) } },
+      });
+      const supplyByDay = new Map(
+        supplies.map((row) => [row.day.getTime(), row.supply]),
+      );
+
+      res.json({
+        data: users.map((row) => ({
+          date: row.day.toISOString().slice(0, 10),
+          activeUsers: row.activeUsers,
+          totalSupply: supplyByDay.get(row.day.getTime()) ?? null,
+        })),
+      });
     }),
   );
 

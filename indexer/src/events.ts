@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { getPrismaClient } from "./lib/prisma";
 import { logger } from "./lib/logger";
+import { enqueueFailedDelivery, WebhookHttpError } from "./webhooks/retryQueue";
 
 export type IndexerEventType =
   | "mint"
@@ -51,9 +52,19 @@ export function subscribeIndexerEvents(
   };
 }
 
+/** POST one serialized event to a webhook URL. */
+export function postWebhook(url: string, body: string): Promise<Response> {
+  return webhookFetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+    signal: AbortSignal.timeout(10_000),
+  });
+}
+
 /**
- * Deliver one event to one webhook, retrying exactly once after a failed
- * request or non-2xx response.
+ * Deliver one event to one webhook, retrying once immediately. A delivery that
+ * still fails goes to the persistent retry queue.
  */
 async function deliverWebhook(
   target: WebhookTarget,
@@ -63,15 +74,10 @@ async function deliverWebhook(
 
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
-      const response = await webhookFetch(target.url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(event),
-        signal: AbortSignal.timeout(10_000),
-      });
+      const response = await postWebhook(target.url, JSON.stringify(event));
 
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
+        throw new WebhookHttpError(response.status);
       }
 
       if (attempt > 1) {
@@ -97,6 +103,22 @@ async function deliverWebhook(
     eventType: event.type,
     error: lastError,
   });
+
+  try {
+    await enqueueFailedDelivery(
+      target.id,
+      event.type,
+      JSON.stringify(event),
+      2,
+      lastError,
+    );
+  } catch (error: unknown) {
+    logger.error("failed to queue webhook delivery", {
+      webhookId: target.id,
+      eventType: event.type,
+      error,
+    });
+  }
 }
 
 /**
