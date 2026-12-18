@@ -106,7 +106,7 @@ export interface WithdrawEventData {
  */
 function decodeVersionedTuple(
   data: unknown,
-  fieldCount: number
+  fieldCount: number,
 ): { fields: unknown[]; version: number } | null {
   if (!Array.isArray(data)) return null;
   if (data.length === fieldCount + 1) {
@@ -304,6 +304,87 @@ export function decodeDiagnosticEvent(rawEvent: xdr.DiagnosticEvent): bcForgeEve
   }
 }
 
+const DEFAULT_SEEN_CACHE_MAX = 10_000;
+
+/**
+ * Bounded insertion-ordered ID set to deduplicate RPC events without
+ * unbounded memory growth over long-running subscriptions (#1570).
+ */
+class BoundedIdCache {
+  private readonly ids = new Set<string>();
+  private readonly maxSize: number;
+
+  constructor(maxSize: number = DEFAULT_SEEN_CACHE_MAX) {
+    this.maxSize = maxSize;
+  }
+
+  has(id: string): boolean {
+    return this.ids.has(id);
+  }
+
+  add(id: string): void {
+    if (this.ids.has(id)) return;
+    if (this.ids.size >= this.maxSize) {
+      const oldest = this.ids.values().next().value;
+      if (oldest !== undefined) {
+        this.ids.delete(oldest);
+      }
+    }
+    this.ids.add(id);
+  }
+}
+
+function createRpcServer(rpcUrl: string): SorobanRpc.Server {
+  return new SorobanRpc.Server(rpcUrl, { allowHttp: rpcUrl.startsWith('http://') });
+}
+
+/**
+ * Poll all paginated events starting at `startLedger` using `response.cursor`
+ * and return the next ledger sequence to poll from (#1570).
+ */
+async function pollContractEvents(
+  server: SorobanRpc.Server,
+  contractId: string,
+  startLedger: number,
+  handleEvent: (event: SorobanRpc.Api.EventResponse) => void,
+): Promise<number> {
+  const filters: SorobanRpc.Api.EventFilter[] = [{ contractIds: [contractId], type: 'contract' }];
+  let cursor: string | undefined;
+  let latestLedger: number | undefined;
+  let maxEventLedger: number | undefined;
+
+  while (true) {
+    const response = await server.getEvents(
+      cursor ? { cursor, filters } : { startLedger, filters },
+    );
+
+    if (typeof response.latestLedger === 'number') {
+      latestLedger = response.latestLedger;
+    }
+
+    const pageEvents = response.events ?? [];
+    for (const event of pageEvents) {
+      handleEvent(event);
+      if (maxEventLedger === undefined || event.ledger > maxEventLedger) {
+        maxEventLedger = event.ledger;
+      }
+    }
+
+    if (pageEvents.length === 0 || !response.cursor || response.cursor === cursor) {
+      break;
+    }
+    cursor = response.cursor;
+  }
+
+  if (latestLedger !== undefined && latestLedger >= startLedger) {
+    return latestLedger + 1;
+  }
+  if (maxEventLedger !== undefined && maxEventLedger >= startLedger) {
+    return maxEventLedger + 1;
+  }
+  return startLedger;
+}
+
 /**
  * Subscribes to real-time events for a given bc-forge contract.
  *
@@ -317,48 +398,42 @@ export async function subscribeEvents(
   rpcUrl: string,
   contractId: string,
   callback: (event: bcForgeEvent) => void,
-  options: SubscriptionOptions = {},
+  options: SubscriptionOptions & { server?: SorobanRpc.Server } = {},
 ): Promise<() => void> {
-  const server = new SorobanRpc.Server(rpcUrl);
+  const server = options.server || createRpcServer(rpcUrl);
 
   // Default to starting from the latest ledger if not specified
   let lastLedger = options.startLedger;
-  if (!lastLedger) {
+  if (lastLedger === undefined) {
     const latest = await server.getLatestLedger();
     lastLedger = latest.sequence;
   }
 
+  const seenEventIds = new BoundedIdCache();
   let active = true;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
 
   const poll = async () => {
     if (!active) return;
 
     try {
-      const response = await server.getEvents({
-        startLedger: lastLedger!,
-        filters: [
-          {
-            contractIds: [contractId],
-            type: 'contract',
-          },
-        ],
-      });
-
-      for (const event of response.events) {
+      lastLedger = await pollContractEvents(server, contractId, lastLedger!, (event) => {
+        const eventKey = event.id || event.txHash;
+        if (eventKey) {
+          if (seenEventIds.has(eventKey)) return;
+          seenEventIds.add(eventKey);
+        }
         const decoded = decodeEvent(event);
         if (decoded) {
           callback(decoded);
         }
-        if (event.ledger >= lastLedger!) {
-          lastLedger = event.ledger + 1;
-        }
-      }
+      });
     } catch {
       // Retry in the next poll cycle on failure
     }
 
     if (active) {
-      setTimeout(poll, options.pollingIntervalMs || 3000);
+      timerId = setTimeout(poll, options.pollingIntervalMs || 3000);
     }
   };
 
@@ -367,6 +442,10 @@ export async function subscribeEvents(
   // Return unsubscribe closure
   return () => {
     active = false;
+    if (timerId) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
   };
 }
 
@@ -385,7 +464,7 @@ export async function onMint(
   callback: (event: bcForgeEvent, data: MintEventData) => void,
   options: EventListenerOptions = {},
 ): Promise<() => void> {
-  const server = options.server || new SorobanRpc.Server(rpcUrl);
+  const server = options.server || createRpcServer(rpcUrl);
   let lastLedger = options.startLedger;
   if (lastLedger === undefined) {
     try {
@@ -396,37 +475,29 @@ export async function onMint(
     }
   }
 
-  const seenTxHashes = new Set<string>();
+  const seenEventIds = new BoundedIdCache();
   let active = true;
   let timerId: ReturnType<typeof setTimeout> | null = null;
 
   const poll = async () => {
     if (!active) return;
     try {
-      const response = await server.getEvents({
-        startLedger: lastLedger!,
-        filters: [{ contractIds: [contractId], type: 'contract' }],
-      });
-
-      for (const eventResponse of response.events) {
+      lastLedger = await pollContractEvents(server, contractId, lastLedger!, (eventResponse) => {
         const decoded = decodeEvent(eventResponse);
         if (decoded && decoded.type === bcForgeEventType.MINT) {
-          const txHash = decoded.txHash || eventResponse.txHash || eventResponse.id;
-          if (txHash && seenTxHashes.has(txHash)) {
-            continue;
+          const eventKey = eventResponse.id || decoded.txHash || eventResponse.txHash;
+          if (eventKey && seenEventIds.has(eventKey)) {
+            return;
           }
-          if (txHash) {
-            seenTxHashes.add(txHash);
+          if (eventKey) {
+            seenEventIds.add(eventKey);
           }
           const mintData = decodeMintEventData(decoded.data);
           if (mintData) {
             callback(decoded, mintData);
           }
         }
-        if (eventResponse.ledger >= lastLedger!) {
-          lastLedger = eventResponse.ledger + 1;
-        }
-      }
+      });
     } catch {
       // Retry on next cycle
     }
@@ -462,7 +533,7 @@ export async function onTransfer(
   callback: (event: bcForgeEvent, data: TransferEventData | TransferFromEventData) => void,
   options: EventListenerOptions = {},
 ): Promise<() => void> {
-  const server = options.server || new SorobanRpc.Server(rpcUrl);
+  const server = options.server || createRpcServer(rpcUrl);
   let lastLedger = options.startLedger;
   if (lastLedger === undefined) {
     try {
@@ -473,31 +544,26 @@ export async function onTransfer(
     }
   }
 
-  const seenTxHashes = new Set<string>();
+  const seenEventIds = new BoundedIdCache();
   let active = true;
   let timerId: ReturnType<typeof setTimeout> | null = null;
 
   const poll = async () => {
     if (!active) return;
     try {
-      const response = await server.getEvents({
-        startLedger: lastLedger!,
-        filters: [{ contractIds: [contractId], type: 'contract' }],
-      });
-
-      for (const eventResponse of response.events) {
+      lastLedger = await pollContractEvents(server, contractId, lastLedger!, (eventResponse) => {
         const decoded = decodeEvent(eventResponse);
         if (
           decoded &&
           (decoded.type === bcForgeEventType.TRANSFER ||
             decoded.type === bcForgeEventType.TRANSFER_FROM)
         ) {
-          const txHash = decoded.txHash || eventResponse.txHash || eventResponse.id;
-          if (txHash && seenTxHashes.has(txHash)) {
-            continue;
+          const eventKey = eventResponse.id || decoded.txHash || eventResponse.txHash;
+          if (eventKey && seenEventIds.has(eventKey)) {
+            return;
           }
-          if (txHash) {
-            seenTxHashes.add(txHash);
+          if (eventKey) {
+            seenEventIds.add(eventKey);
           }
           if (decoded.type === bcForgeEventType.TRANSFER) {
             const data = decodeTransferEventData(decoded.data);
@@ -507,10 +573,7 @@ export async function onTransfer(
             if (data) callback(decoded, data);
           }
         }
-        if (eventResponse.ledger >= lastLedger!) {
-          lastLedger = eventResponse.ledger + 1;
-        }
-      }
+      });
     } catch {
       // Retry on next cycle
     }
@@ -546,7 +609,7 @@ export async function onVaultDeposit(
   callback: (event: bcForgeEvent, data: DepositEventData) => void,
   options: EventListenerOptions = {},
 ): Promise<() => void> {
-  const server = options.server || new SorobanRpc.Server(rpcUrl);
+  const server = options.server || createRpcServer(rpcUrl);
   let lastLedger = options.startLedger;
   if (lastLedger === undefined) {
     try {
@@ -557,19 +620,14 @@ export async function onVaultDeposit(
     }
   }
 
-  const seenTxHashes = new Set<string>();
+  const seenEventIds = new BoundedIdCache();
   let active = true;
   let timerId: ReturnType<typeof setTimeout> | null = null;
 
   const poll = async () => {
     if (!active) return;
     try {
-      const response = await server.getEvents({
-        startLedger: lastLedger!,
-        filters: [{ contractIds: [contractId], type: 'contract' }],
-      });
-
-      for (const eventResponse of response.events) {
+      lastLedger = await pollContractEvents(server, contractId, lastLedger!, (eventResponse) => {
         let topicSymbol: string | undefined;
         if (eventResponse.topic && eventResponse.topic.length > 0) {
           try {
@@ -580,12 +638,12 @@ export async function onVaultDeposit(
         }
 
         if (topicSymbol === 'deposit') {
-          const txHash = eventResponse.txHash || eventResponse.id;
-          if (txHash && seenTxHashes.has(txHash)) {
-            continue;
+          const eventKey = eventResponse.id || eventResponse.txHash;
+          if (eventKey && seenEventIds.has(eventKey)) {
+            return;
           }
-          if (txHash) {
-            seenTxHashes.add(txHash);
+          if (eventKey) {
+            seenEventIds.add(eventKey);
           }
           const data = decodeDepositEventData(scValToNative(eventResponse.value));
           if (data) {
@@ -594,15 +652,12 @@ export async function onVaultDeposit(
               ledger: eventResponse.ledger,
               contractId: eventResponse.contractId?.toString() ?? contractId,
               data: scValToNative(eventResponse.value),
-              txHash,
+              txHash: eventResponse.txHash,
             };
             callback(synthEvent, data);
           }
         }
-        if (eventResponse.ledger >= lastLedger!) {
-          lastLedger = eventResponse.ledger + 1;
-        }
-      }
+      });
     } catch {
       // Retry on next cycle
     }
