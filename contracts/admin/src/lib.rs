@@ -17,6 +17,7 @@
 //! | `Admin` | `instance()` | `Address` | Singular contract admin address | Every read/write |
 //! | `Role(Role, Address)` | `persistent()` | `bool` (`true`) | Legacy role membership flag; read as fallback only | On legacy read |
 //! | `RoleMask(Address)` | `persistent()` | `u32` | Role bitmask: one bit per role (see [`ROLE_BIT_ADMIN`] and friends) | On grant/revoke/read |
+//! | `RoleExpiry(Role, Address)` | `persistent()` | `RoleRecord` | Expiry record for a time-limited assignment | On write |
 //! | `AdminPool` | `instance()` | `Vec<Address>` | Multi-sig admin pool members | On set |
 //! | `Threshold` | `instance()` | `u32` | Approvals required to pass a proposal | On set |
 //! | `Proposal(u64)` | `instance()` | `Proposal` | Governance proposal data | Every read/write |
@@ -36,6 +37,7 @@
 //! | `Minter` | Token minting privilege |
 //! | `SuperAdmin` | Highest-privilege role reserved for owner-level operations |
 //! | `Pauser` | Role allowing emergency pause and unpause operations |
+//! | `Compliance` | Token freeze, unfreeze, clawback, and address filtering |
 //!
 //! ## `AdminError` Codes
 //!
@@ -58,9 +60,8 @@
 //! | `15` | `NotProposer` | `cancel_proposal` when `caller` did not submit the proposal |
 //! | `16` | `ProposalNotCancellable` | `cancel_proposal` on a `Cancelled` or `Expired` proposal |
 //! | `20` | `Unauthorized` | general authorization failure (caller not permitted) |
-//! | `22` | `RoleAlreadyGranted` | `grant_role` on a role the address already holds |
 //! | `21` | `BatchLengthMismatch` | `execute_upgrade_batch` given unequal id/hash vectors |
-//! | `22` | `RoleAlreadyGranted` | `validate_role_not_granted` / `grant_role_checked` when the role is already held |
+//! | `22` | `RoleAlreadyGranted` | `grant_role`, `validate_role_not_granted`, or `grant_role_checked` when the role is already held |
 //! | `23` | `ProposalExpired` | `execute_upgrade` / `execute_upgrade_batch` past the proposal expiry ledger |
 //! | `24` | `ProposalCancelled` | approve/execute on a legacy proposal cancelled by its creator |
 //! | `32` | `ThresholdExceedsPoolSize` | `remove_admin` when removing a member would drop pool size below threshold |
