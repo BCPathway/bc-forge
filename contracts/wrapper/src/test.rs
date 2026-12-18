@@ -2961,6 +2961,8 @@ fn test_claim_withdrawal_partial_validation_and_cooldown_errors() {
 /// Storage footprint / instance TTL diagnostics views (#1325).
 #[test]
 fn test_wrapper_storage_diagnostics_views() {
+    use bc_forge_ttl::{INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD};
+
     let env = Env::default();
     env.mock_all_auths();
     let (wrapper, _underlying, _admin, _user, _wrapper_id) = setup(&env);
@@ -2968,6 +2970,19 @@ fn test_wrapper_storage_diagnostics_views() {
     let info = wrapper.get_storage_info();
     assert_eq!(info.instance_ttl, wrapper.get_instance_ttl());
     assert_eq!(info.instance_keys, wrapper.get_storage_key_counts());
-    assert!(info.instance_ttl > 0);
-    assert!(info.instance_keys > 0);
+    assert_eq!(info.instance_ttl, INSTANCE_BUMP_AMOUNT);
+    assert_eq!(info.instance_keys, 5);
+
+    let start = env.ledger().sequence();
+    env.ledger().set_sequence_number(start + 10);
+    assert_eq!(
+        wrapper.get_storage_info().instance_ttl,
+        INSTANCE_BUMP_AMOUNT - 10
+    );
+
+    env.ledger()
+        .set_sequence_number(start + INSTANCE_BUMP_AMOUNT - INSTANCE_LIFETIME_THRESHOLD);
+    let refreshed = wrapper.get_storage_info();
+    assert_eq!(refreshed.instance_keys, 5);
+    assert_eq!(refreshed.instance_ttl, INSTANCE_BUMP_AMOUNT);
 }
