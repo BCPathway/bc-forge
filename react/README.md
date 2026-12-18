@@ -182,6 +182,13 @@ Wallet detection and session persistence:
 
 - `useWalletDetection`, `detectWallets`, `isFreighterInstalled`, `isAlbedoAvailable`
 - `whenFreighterReady`, `loadAlbedoScript`
+
+`loadAlbedoScript` lazily loads the pinned Albedo intent browser bundle from
+`cdn.jsdelivr.net` with Subresource Integrity and anonymous CORS. Allow that
+origin in your script Content Security Policy if you use the loader. Remove
+legacy `albedo.link/intent` script tags when migrating to automatic loading.
+An app that bundles the intent library itself can still supply `window.albedo`;
+the loader cannot attest code loaded independently by the host app.
 - `FREIGHTER_INSTALL_URL`, `ALBEDO_INSTALL_URL`, `ALBEDO_SCRIPT_URL`
 - `loadWalletSession`, `saveWalletSession`, `clearWalletSession`, `onWalletSessionChange`
 - `WALLET_SESSION_KEY`, `WALLET_PREFERENCE_KEY`
