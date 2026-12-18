@@ -31,6 +31,7 @@ fn setup(
         &String::from_str(env, "Underlying Token"),
         &String::from_str(env, "UND"),
     );
+    underlying.set_minter_allowance(&admin, &admin, &i128::MAX);
 
     let vault_id = env.register(YieldVaultContract, ());
     let vault = YieldVaultContractClient::new(env, &vault_id);
@@ -434,6 +435,7 @@ fn test_rescue_tokens_transfers_non_underlying() {
         &String::from_str(&env, "Stuck Token"),
         &String::from_str(&env, "STK"),
     );
+    stuck.set_minter_allowance(&admin, &admin, &500_000);
 
     // Accidentally send stuck tokens to the vault.
     stuck.mint(&admin, &vault_id, &500_000);
@@ -476,6 +478,7 @@ fn test_rescue_tokens_reverts_for_zero_amount() {
         &String::from_str(&env, "Stuck"),
         &String::from_str(&env, "STK"),
     );
+    stuck.set_minter_allowance(&admin, &admin, &500_000);
     stuck.mint(&admin, &vault_id, &500_000);
 
     let recipient = Address::generate(&env);
@@ -497,6 +500,7 @@ fn test_rescue_tokens_reverts_for_negative_amount() {
         &String::from_str(&env, "Stuck"),
         &String::from_str(&env, "STK"),
     );
+    stuck.set_minter_allowance(&admin, &admin, &500_000);
     stuck.mint(&admin, &vault_id, &500_000);
 
     let recipient = Address::generate(&env);
@@ -518,6 +522,7 @@ fn test_rescue_tokens_requires_admin() {
         &String::from_str(&env, "Stuck"),
         &String::from_str(&env, "STK"),
     );
+    stuck.set_minter_allowance(&admin, &admin, &500_000);
     stuck.mint(&admin, &vault_id, &500_000);
 
     let non_admin = Address::generate(&env);
@@ -543,6 +548,7 @@ fn test_rescue_tokens_preserves_vault_deposit_integrity() {
         &String::from_str(&env, "Stuck"),
         &String::from_str(&env, "STK"),
     );
+    stuck.set_minter_allowance(&admin, &admin, &1_000_000);
     stuck.mint(&admin, &vault_id, &1_000_000);
 
     // Deposit before rescue.
@@ -752,20 +758,28 @@ fn test_cooldown_on_delays_payout_until_release_ledger() {
     };
     vault.set_cooldown_config(&admin, &config);
 
-    vault.deposit(&user, &1_000_000, &0);
+    vault.deposit(&user, &2_000_000, &0);
 
     // First call to withdraw in cooldown mode queues the withdrawal (returns 0 tokens immediately)
     let res = vault.withdraw(&user, &1_000_000, &0);
     assert_eq!(res, 0);
 
     // Shares are burned immediately upon queueing
-    assert_eq!(vault.share_balance(&user), 0);
+    assert_eq!(vault.share_balance(&user), 1_000_000);
     // User has not received underlying tokens yet
-    assert_eq!(underlying.balance(&user), 9_000_000);
+    assert_eq!(underlying.balance(&user), 8_000_000);
 
     let queued = vault.get_queued_withdrawal(&user).unwrap();
     assert_eq!(queued.amount, 1_000_000);
     assert_eq!(queued.release_ledger, env.ledger().sequence() + 10);
+
+    assert_eq!(
+        vault.try_withdraw(&user, &200_000, &0),
+        Err(Ok(VaultError::WithdrawalAlreadyQueued))
+    );
+    assert_eq!(vault.share_balance(&user), 1_000_000);
+    assert_eq!(vault.supply(), 1_000_000);
+    assert_eq!(vault.get_queued_withdrawal(&user), Some(queued.clone()));
 
     // Claiming too early (before release ledger) fails
     let claim_early = vault.try_claim_withdrawal(&user);
@@ -777,7 +791,7 @@ fn test_cooldown_on_delays_payout_until_release_ledger() {
     // Successful claim after cooldown
     let claimed_tokens = vault.claim_withdrawal(&user);
     assert_eq!(claimed_tokens, 1_000_000);
-    assert_eq!(underlying.balance(&user), 10_000_000);
+    assert_eq!(underlying.balance(&user), 9_000_000);
 
     // Double claim fails
     let claim_again = vault.try_claim_withdrawal(&user);
@@ -810,10 +824,10 @@ fn test_emergency_cap_blocks_excessive_withdrawals_in_window() {
     assert_eq!(second, Err(Ok(VaultError::EmergencyCapExceeded)));
 
     // Advance ledger past window
-    env.ledger().set_sequence_number(env.ledger().sequence() + 105);
+    env.ledger()
+        .set_sequence_number(env.ledger().sequence() + 105);
 
     // Window reset: withdrawal of 200,000 succeeds now
     let third = vault.withdraw(&user, &200_000, &0);
     assert_eq!(third, 200_000);
 }
-

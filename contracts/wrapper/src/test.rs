@@ -2551,17 +2551,25 @@ fn test_cooldown_on_delays_payout_until_release_ledger() {
     };
     wrapper.set_cooldown_config(&admin, &config);
 
-    wrapper.deposit(&user, &1_000_000);
+    wrapper.deposit(&user, &2_000_000);
 
     let res = wrapper.withdraw(&user, &1_000_000);
     assert_eq!(res, 0);
 
-    assert_eq!(wrapper.balance(&user), 0);
-    assert_eq!(underlying.balance(&user), 9_000_000);
+    assert_eq!(wrapper.balance(&user), 1_000_000);
+    assert_eq!(underlying.balance(&user), 8_000_000);
 
     let queued = wrapper.get_queued_withdrawal(&user).unwrap();
     assert_eq!(queued.amount, 1_000_000);
     assert_eq!(queued.release_ledger, env.ledger().sequence() + 10);
+
+    assert_eq!(
+        wrapper.try_withdraw(&user, &200_000),
+        Err(Ok(WrapperError::WithdrawalAlreadyQueued))
+    );
+    assert_eq!(wrapper.balance(&user), 1_000_000);
+    assert_eq!(wrapper.supply(), 1_000_000);
+    assert_eq!(wrapper.get_queued_withdrawal(&user), Some(queued.clone()));
 
     let claim_early = wrapper.try_claim_withdrawal(&user);
     assert_eq!(claim_early, Err(Ok(WrapperError::CooldownNotMet)));
@@ -2570,7 +2578,7 @@ fn test_cooldown_on_delays_payout_until_release_ledger() {
 
     let claimed_tokens = wrapper.claim_withdrawal(&user);
     assert_eq!(claimed_tokens, 1_000_000);
-    assert_eq!(underlying.balance(&user), 10_000_000);
+    assert_eq!(underlying.balance(&user), 9_000_000);
 
     let claim_again = wrapper.try_claim_withdrawal(&user);
     assert_eq!(claim_again, Err(Ok(WrapperError::NoQueuedWithdrawal)));
