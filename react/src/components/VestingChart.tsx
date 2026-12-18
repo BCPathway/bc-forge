@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: MIT
-import React, { useId, useMemo, useState } from "react";
-import { theme } from "../theme";
+import React, { useId, useMemo, useState } from 'react';
+import { theme } from '../theme';
 
 export interface VestingChartProps {
   /** Total token amount in the vesting schedule (in base units). */
   totalAmount: bigint;
   /** Amount already claimed/released (in base units). */
   releasedAmount: bigint;
-  /** Ledger sequence at which the cliff ends and unlocking begins. */
+  /** First ledger at which accrued tokens can be released. */
   cliffLedger: number;
   /** Ledger sequence at which 100% of tokens are vested. */
   endLedger: number;
   /** Current ledger sequence. */
   currentLedger: number;
-  /** Optional start ledger for the schedule timeline. @default 0 */
+  /** Start of linear accrual. Defaults to the cliff if omitted. */
   startLedger?: number;
   /** SVG viewBox width in pixels. @default 640 */
   width?: number;
@@ -44,9 +44,8 @@ export interface VestingMetrics {
 }
 
 interface TooltipPoint {
-  id: string;
+  id: 'cliff' | 'current' | 'end';
   label: string;
-  ledger: number;
   detail: string;
   x: number;
   y: number;
@@ -58,58 +57,58 @@ const PAD_TOP = 24;
 const PAD_BOTTOM = 40;
 
 const CARD_STYLE: React.CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
+  display: 'flex',
+  flexDirection: 'column',
   gap: 12,
   padding: 16,
   border: `1px solid ${theme.border}`,
   borderRadius: 8,
   backgroundColor: theme.surface,
   color: theme.text,
-  fontFamily: "inherit",
+  fontFamily: 'inherit',
 };
 
 const HEADER_STYLE: React.CSSProperties = {
-  display: "flex",
-  justifyContent: "space-between",
-  alignItems: "baseline",
-  flexWrap: "wrap",
+  display: 'flex',
+  justifyContent: 'space-between',
+  alignItems: 'baseline',
+  flexWrap: 'wrap',
   gap: 8,
 };
 
 const LEGEND_STYLE: React.CSSProperties = {
-  display: "flex",
-  flexWrap: "wrap",
+  display: 'flex',
+  flexWrap: 'wrap',
   gap: 16,
   fontSize: 12,
   color: theme.neutralText,
 };
 
 const LEGEND_ITEM_STYLE: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
+  display: 'inline-flex',
+  alignItems: 'center',
   gap: 6,
 };
 
 const TOOLTIP_BAR_STYLE: React.CSSProperties = {
   minHeight: 28,
-  padding: "6px 10px",
+  padding: '6px 10px',
   borderRadius: 6,
   backgroundColor: theme.neutralBackground,
   color: theme.text,
   fontSize: 12,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
   gap: 8,
 };
 
 function defaultFormatAmount(amount: bigint): string {
-  return amount.toLocaleString("en-US");
+  return amount.toLocaleString('en-US');
 }
 
 function defaultFormatLedger(ledger: number): string {
-  return `#${ledger.toLocaleString("en-US")}`;
+  return `#${ledger.toLocaleString('en-US')}`;
 }
 
 function clampBigInt(value: bigint, min: bigint, max: bigint): bigint {
@@ -135,6 +134,7 @@ export function computeVestingMetrics(
   cliffLedger: number,
   endLedger: number,
   currentLedger: number,
+  startLedger = cliffLedger,
 ): VestingMetrics {
   const safeTotal = totalAmount > 0n ? totalAmount : 0n;
   const claimedAmount = clampBigInt(releasedAmount, 0n, safeTotal);
@@ -144,20 +144,18 @@ export function computeVestingMetrics(
     if (currentLedger >= endLedger) {
       vestedAmount = safeTotal;
     } else if (currentLedger >= cliffLedger) {
-      const span = endLedger - cliffLedger;
+      const span = endLedger - startLedger;
       if (span <= 0) {
         vestedAmount = safeTotal;
       } else {
-        const elapsed = currentLedger - cliffLedger;
+        const elapsed = currentLedger - startLedger;
         vestedAmount = (safeTotal * BigInt(elapsed)) / BigInt(span);
       }
     }
   }
 
-  const claimableAmount =
-    vestedAmount > claimedAmount ? vestedAmount - claimedAmount : 0n;
-  const lockedAmount =
-    safeTotal > vestedAmount ? safeTotal - vestedAmount : 0n;
+  const claimableAmount = vestedAmount > claimedAmount ? vestedAmount - claimedAmount : 0n;
+  const lockedAmount = safeTotal > vestedAmount ? safeTotal - vestedAmount : 0n;
 
   return {
     vestedAmount,
@@ -182,10 +180,10 @@ export function VestingChart({
   cliffLedger,
   endLedger,
   currentLedger,
-  startLedger = 0,
+  startLedger = cliffLedger,
   width = 640,
   height = 260,
-  title = "Vesting Schedule",
+  title = 'Vesting Schedule',
   formatAmount = defaultFormatAmount,
   formatLedger = defaultFormatLedger,
   className,
@@ -193,7 +191,7 @@ export function VestingChart({
 }: VestingChartProps): React.ReactElement {
   const titleId = useId();
   const descId = useId();
-  const [activeTooltip, setActiveTooltip] = useState<TooltipPoint | null>(null);
+  const [activePoint, setActivePoint] = useState<TooltipPoint['id'] | null>(null);
 
   const metrics = useMemo(
     () =>
@@ -203,8 +201,9 @@ export function VestingChart({
         cliffLedger,
         endLedger,
         currentLedger,
+        startLedger,
       ),
-    [totalAmount, releasedAmount, cliffLedger, endLedger, currentLedger],
+    [totalAmount, releasedAmount, cliffLedger, endLedger, currentLedger, startLedger],
   );
 
   const geometry = useMemo(() => {
@@ -225,22 +224,23 @@ export function VestingChart({
     const startX = xForLedger(minLedger);
     const cliffX = xForLedger(cliffLedger);
     const endX = xForLedger(endLedger);
-    const currentX = xForLedger(
-      Math.max(minLedger, Math.min(maxLedger, currentLedger)),
-    );
+    const currentX = xForLedger(Math.max(minLedger, Math.min(maxLedger, currentLedger)));
 
     const safeTotal = totalAmount > 0n ? totalAmount : 0n;
     const vestedRatio = bigintRatio(metrics.vestedAmount, safeTotal);
-    const claimedRatio = bigintRatio(metrics.claimedAmount, safeTotal);
+    const claimedRatio = Math.min(bigintRatio(metrics.claimedAmount, safeTotal), vestedRatio);
 
     const vestedY = yForRatio(vestedRatio);
     const claimedY = yForRatio(claimedRatio);
     const topY = yForRatio(1);
+    const accrualSpan = endLedger - startLedger;
+    const cliffRatio = accrualSpan > 0 ? (cliffLedger - startLedger) / accrualSpan : 1;
+    const cliffY = yForRatio(cliffRatio);
 
-    // Full unlock slope polyline: flat at 0 until cliff, then linear to endLedger, then flat at 100%
     const slopePoints = [
       `${startX.toFixed(2)},${baselineY.toFixed(2)}`,
       `${cliffX.toFixed(2)},${baselineY.toFixed(2)}`,
+      `${cliffX.toFixed(2)},${cliffY.toFixed(2)}`,
       `${endX.toFixed(2)},${topY.toFixed(2)}`,
     ];
     if (maxLedger > endLedger) {
@@ -248,61 +248,57 @@ export function VestingChart({
     }
 
     // Claimable + Claimed area under the vesting curve up to currentLedger
-    let vestedAreaPath = "";
-    if (currentLedger > cliffLedger && safeTotal > 0n) {
+    let vestedAreaPath = '';
+    if (vestedRatio > 0) {
       const clampedEndX = Math.min(currentX, endX);
       const pts: string[] = [
         `M ${cliffX.toFixed(2)} ${baselineY.toFixed(2)}`,
+        `L ${cliffX.toFixed(2)} ${cliffY.toFixed(2)}`,
         `L ${clampedEndX.toFixed(2)} ${vestedY.toFixed(2)}`,
       ];
       if (currentX > endX) {
         pts.push(`L ${currentX.toFixed(2)} ${topY.toFixed(2)}`);
       }
-      pts.push(`L ${currentX.toFixed(2)} ${baselineY.toFixed(2)}`, "Z");
-      vestedAreaPath = pts.join(" ");
+      pts.push(`L ${currentX.toFixed(2)} ${baselineY.toFixed(2)}`, 'Z');
+      vestedAreaPath = pts.join(' ');
     }
 
     // Claimed zone: clipped horizontally at claimedY under the vesting curve up to currentLedger
-    let claimedAreaPath = "";
-    if (metrics.claimedAmount > 0n && safeTotal > 0n) {
+    let claimedAreaPath = '';
+    if (claimedRatio > 0) {
       const claimStartX = Math.max(startX, cliffX);
       const claimEndX = Math.max(claimStartX, currentX);
-      // Find where the slope reaches claimedRatio
-      const slopeSpanX = Math.max(endX - cliffX, 0);
-      const claimedSlopeX =
-        slopeSpanX > 0 ? cliffX + slopeSpanX * claimedRatio : cliffX;
-      const clampedSlopeX = Math.min(claimedSlopeX, claimEndX);
+      const claimedSlopeX = xForLedger(startLedger + accrualSpan * claimedRatio);
+      const clampedSlopeX = Math.max(claimStartX, Math.min(claimedSlopeX, claimEndX));
 
       claimedAreaPath = [
         `M ${cliffX.toFixed(2)} ${baselineY.toFixed(2)}`,
+        `L ${cliffX.toFixed(2)} ${yForRatio(Math.min(cliffRatio, claimedRatio)).toFixed(2)}`,
         `L ${clampedSlopeX.toFixed(2)} ${claimedY.toFixed(2)}`,
         `L ${claimEndX.toFixed(2)} ${claimedY.toFixed(2)}`,
         `L ${claimEndX.toFixed(2)} ${baselineY.toFixed(2)}`,
-        "Z",
-      ].join(" ");
+        'Z',
+      ].join(' ');
     }
 
     const tooltips: TooltipPoint[] = [
       {
-        id: "cliff",
-        label: "Cliff",
-        ledger: cliffLedger,
-        detail: `Cliff at ledger ${formatLedger(cliffLedger)} — unlocking begins`,
+        id: 'cliff',
+        label: 'Cliff',
+        detail: `Cliff at ledger ${formatLedger(cliffLedger)} — accrued tokens unlock`,
         x: cliffX,
         y: baselineY,
       },
       {
-        id: "current",
-        label: "Current Ledger",
-        ledger: currentLedger,
+        id: 'current',
+        label: 'Current Ledger',
         detail: `Ledger ${formatLedger(currentLedger)}: ${formatAmount(metrics.vestedAmount)} vested (${metrics.vestedPercent}%), ${formatAmount(metrics.claimedAmount)} claimed, ${formatAmount(metrics.claimableAmount)} claimable`,
         x: currentX,
         y: vestedY,
       },
       {
-        id: "end",
-        label: "End",
-        ledger: endLedger,
+        id: 'end',
+        label: 'End',
         detail: `Fully vested at ledger ${formatLedger(endLedger)}: ${formatAmount(safeTotal)}`,
         x: endX,
         y: topY,
@@ -320,7 +316,7 @@ export function VestingChart({
       currentX,
       vestedY,
       claimedY,
-      slopePoints: slopePoints.join(" "),
+      slopePoints: slopePoints.join(' '),
       vestedAreaPath,
       claimedAreaPath,
       tooltips,
@@ -338,6 +334,7 @@ export function VestingChart({
     formatLedger,
   ]);
 
+  const activeTooltip = geometry.tooltips.find((point) => point.id === activePoint);
   const summaryText = `Vesting schedule for ${formatAmount(totalAmount)} total tokens. Cliff at ledger ${formatLedger(cliffLedger)}, fully vested at ledger ${formatLedger(endLedger)}. Current ledger ${formatLedger(currentLedger)}: ${formatAmount(metrics.claimedAmount)} claimed (${metrics.claimedPercent}%), ${formatAmount(metrics.claimableAmount)} claimable (${metrics.claimablePercent}%), ${formatAmount(metrics.lockedAmount)} locked.`;
 
   return (
@@ -352,18 +349,18 @@ export function VestingChart({
           {title}
         </h3>
         <span style={{ fontSize: 13, color: theme.neutralText }}>
-          {metrics.vestedPercent}% vested ({formatAmount(metrics.vestedAmount)} /{" "}
+          {metrics.vestedPercent}% vested ({formatAmount(metrics.vestedAmount)} /{' '}
           {formatAmount(totalAmount)})
         </span>
       </div>
 
       <svg
-        role="img"
+        role="group"
         aria-labelledby={titleId}
         aria-describedby={descId}
         viewBox={`0 0 ${width} ${height}`}
         preserveAspectRatio="xMidYMid meet"
-        style={{ width: "100%", height: "auto", display: "block", overflow: "visible" }}
+        style={{ width: '100%', height: 'auto', display: 'block', overflow: 'visible' }}
       >
         <title>{title}</title>
         <desc id={descId}>{summaryText}</desc>
@@ -379,7 +376,7 @@ export function VestingChart({
                 x2={width - PAD_RIGHT}
                 y2={y}
                 stroke={theme.border}
-                strokeDasharray={ratio === 0 ? undefined : "3 3"}
+                strokeDasharray={ratio === 0 ? undefined : '3 3'}
                 strokeWidth={1}
               />
               <text
@@ -464,9 +461,9 @@ export function VestingChart({
         {geometry.tooltips.map((pt) => {
           const isSelected = activeTooltip?.id === pt.id;
           const fillColor =
-            pt.id === "cliff"
+            pt.id === 'cliff'
               ? theme.danger
-              : pt.id === "current"
+              : pt.id === 'current'
                 ? theme.primary
                 : theme.successText;
 
@@ -482,11 +479,24 @@ export function VestingChart({
               tabIndex={0}
               role="button"
               aria-label={`${pt.label}: ${pt.detail}`}
-              style={{ cursor: "pointer" }}
-              onMouseEnter={() => setActiveTooltip(pt)}
-              onMouseLeave={() => setActiveTooltip(null)}
-              onFocus={() => setActiveTooltip(pt)}
-              onBlur={() => setActiveTooltip(null)}
+              style={{ cursor: 'pointer' }}
+              onMouseEnter={() => setActivePoint(pt.id)}
+              onMouseLeave={(event) => {
+                if (event.currentTarget !== event.currentTarget.ownerDocument.activeElement) {
+                  setActivePoint(null);
+                }
+              }}
+              onFocus={() => setActivePoint(pt.id)}
+              onBlur={() => setActivePoint(null)}
+              onClick={() => setActivePoint(pt.id)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  setActivePoint(pt.id);
+                } else if (event.key === 'Escape') {
+                  setActivePoint(null);
+                }
+              }}
               data-testid={`vesting-point-${pt.id}`}
             />
           );
@@ -523,7 +533,7 @@ export function VestingChart({
         <span>
           {activeTooltip
             ? activeTooltip.detail
-            : `Hover or focus a milestone marker to inspect ledger details.`}
+            : 'Hover, focus, or tap a milestone marker to inspect ledger details.'}
         </span>
       </div>
 
@@ -538,7 +548,7 @@ export function VestingChart({
               borderRadius: 2,
               backgroundColor: theme.successBorder,
               border: `1px solid ${theme.successText}`,
-              display: "inline-block",
+              display: 'inline-block',
             }}
           />
           Claimed: {formatAmount(metrics.claimedAmount)}
@@ -552,7 +562,7 @@ export function VestingChart({
               borderRadius: 2,
               backgroundColor: theme.warningBorder,
               border: `1px solid ${theme.warningText}`,
-              display: "inline-block",
+              display: 'inline-block',
             }}
           />
           Claimable: {formatAmount(metrics.claimableAmount)}
@@ -566,7 +576,7 @@ export function VestingChart({
               borderRadius: 2,
               backgroundColor: theme.neutralBackground,
               border: `1px solid ${theme.border}`,
-              display: "inline-block",
+              display: 'inline-block',
             }}
           />
           Locked: {formatAmount(metrics.lockedAmount)}
