@@ -751,3 +751,7 @@ event is missing.
 - Implementing a handler for a waived event requires removing its waiver (stale
   waivers also fail the check).
 - Self-test: `python3 -m unittest scripts/test_check_event_parity.py` (covers mock omissions).
+
+## Prometheus metrics
+
+`GET /metrics` returns the Prometheus text format: `bc_forge_indexer_ledger_lag`, `bc_forge_indexer_events_processed_total{type}`, `bc_forge_indexer_rpc_latency_seconds{method}`, `bc_forge_indexer_rpc_errors_total{method}` and the default Node.js process metrics. It needs no API token, so restrict access at the network level.
