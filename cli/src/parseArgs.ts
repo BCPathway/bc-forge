@@ -20,6 +20,9 @@ import { createMultisigCommand } from "./commands/multisig.js";
 import { createInitCommand } from "./commands/init.js";
 import { createDeploymentsCommand } from "./commands/deployments.js";
 import { createCompletionsCommand } from "./commands/completions.js";
+import { createRbacCommand } from "./commands/rbac.js";
+import { createSplitCommand } from "./commands/split.js";
+import { createVestingCommand } from "./commands/vesting.js";
 import { addNetworkOptions, attachNetworkResolution } from "./network.js";
 
 const VERSION = "0.1.0";
@@ -72,7 +75,10 @@ export function buildProgram(): Command {
     .addCommand(createPauseCommand("pause"))
     .addCommand(createPauseCommand("unpause"))
     .addCommand(createMultisigCommand())
-    .addCommand(createCompletionsCommand());
+    .addCommand(createCompletionsCommand())
+    .addCommand(createRbacCommand())
+    .addCommand(createSplitCommand())
+    .addCommand(createVestingCommand());
 
   return program;
 }
@@ -108,7 +114,8 @@ export async function parseArgs(
 
   const invoked = program.commands.find(
     (candidate) =>
-      candidate.name() === invokedName || candidate.aliases().includes(invokedName),
+      candidate.name() === invokedName ||
+      candidate.aliases().includes(invokedName),
   );
 
   return invoked ? (invoked.opts() as Record<string, unknown>) : undefined;
