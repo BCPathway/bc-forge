@@ -353,8 +353,10 @@ function AppContent({
   // Since the client is created in the provider, we'll manage wallet state here
   const [walletAddress, setWalletAddress] = useState<string | undefined>();
   const [walletAdapter, setWalletAdapter] = useState<WalletAdapter | null>(null);
+  const [walletError, setWalletError] = useState<string | null>(null);
 
   const connectWallet = useCallback(async () => {
+    setWalletError(null);
     if (!walletAdapter) {
       const adapter = new FreighterAdapter();
       setWalletAdapter(adapter);
@@ -368,16 +370,18 @@ function AppContent({
       }
     } catch (err) {
       console.error('Failed to connect wallet:', err);
-      alert('Failed to connect wallet: ' + (err instanceof Error ? err.message : String(err)));
+      setWalletError('Failed to connect wallet: ' + (err instanceof Error ? err.message : String(err)));
     }
   }, [client, walletAdapter]);
 
   const disconnectWallet = useCallback(async () => {
+    setWalletError(null);
     try {
       await client.disconnectWallet();
       setWalletAddress(undefined);
     } catch (err) {
       console.error('Failed to disconnect wallet:', err);
+      setWalletError('Failed to disconnect wallet: ' + (err instanceof Error ? err.message : String(err)));
     }
   }, [client]);
 
@@ -390,6 +394,12 @@ function AppContent({
         onConnect={connectWallet}
         onDisconnect={disconnectWallet}
       />
+
+      {walletError && (
+        <div className="error-message" role="alert">
+          {walletError}
+        </div>
+      )}
 
       <WalletStatus address={walletAddress} isConnected={!!walletAddress} />
 
