@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import "@testing-library/jest-dom";
-import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { ToastProvider, useToast } from "./ToastProvider";
 
