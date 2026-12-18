@@ -88,21 +88,32 @@ pub struct Invoice {
     pub created_at: u32,
 }
 
+/// Errors returned by the split contract.
 #[derive(Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[contracterror]
 #[repr(u32)]
 pub enum SplitError {
+    /// The specified invoice was not found.
     InvoiceNotFound = 1,
+    /// The payout amounts are non-positive, do not add up to the total, or
+    /// cannot be calculated without overflow.
     InvalidRecipient = 2,
+    /// A payout or withdrawal could not be funded or transferred, or no
+    /// token is configured for processing an invoice or retrying a payout.
     InsufficientBalance = 3,
+    /// The invoice has already been completed.
     InvoiceAlreadyCompleted = 4,
+    /// The specified failed payout was not found.
     FailedPayoutNotFound = 5,
     /// Basis-point shares must add up to exactly 10,000 (#1463).
     InvalidBasisPointsTotal = 6,
     /// The split contract has no token configured yet (#1463).
     TokenNotConfigured = 7,
+    /// The invoice exceeds the maximum number of recipients.
     TooManyRecipients = 8,
+    /// The same recipient address appears more than once in the invoice.
     DuplicateRecipient = 9,
+    /// The withdrawal amount must be positive.
     InvalidAmount = 10,
 }
 
