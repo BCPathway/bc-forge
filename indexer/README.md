@@ -102,6 +102,49 @@ Requests with a missing or incorrect token receive HTTP `401` with
 is registered outside the authenticated router and stays public so uptime
 probes keep working.
 
+## Outgoing webhook authentication
+
+Set `INDEXER_WEBHOOK_SECRET` in the indexer environment (or in `indexer/.env`
+when using Compose) to a long, random secret distinct from `INDEXER_API_TOKEN`.
+Configure the same secret on your webhook receivers. If the secret is unset,
+empty, or only whitespace, the indexer logs a delivery error and sends no
+webhook requests. This does not stop ledger ingestion or SSE delivery.
+
+Each HTTPS receiver should check these headers before processing the event:
+
+- `x-indexer-timestamp`: Unix time in milliseconds as a decimal string.
+- `x-indexer-signature`: `sha256=` followed by the lowercase hex HMAC-SHA256 of
+  the UTF-8 timestamp, a literal `.`, and the exact HTTP request body bytes.
+
+Verify against the raw body before JSON parsing; parsing and reserializing can
+change the bytes. For example, in Node.js:
+
+```js
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+// rawBody is a Buffer. timestamp and signature are the respective header values.
+function verifyIndexerWebhook(rawBody, timestamp, signature, secret) {
+  if (!secret?.trim() || typeof timestamp !== "string" ||
+      typeof signature !== "string" || signature.length !== 71 ||
+      !/^sha256=[0-9a-f]{64}$/.test(signature)) return false;
+
+  const sentAt = Number(timestamp);
+  if (!Number.isSafeInteger(sentAt) || sentAt < 0 || String(sentAt) !== timestamp ||
+      Math.abs(Date.now() - sentAt) > 5 * 60_000) return false;
+
+  const expected = createHmac("sha256", secret)
+    .update(`${timestamp}.`, "utf8")
+    .update(rawBody)
+    .digest();
+  return timingSafeEqual(expected, Buffer.from(signature.slice(7), "hex"));
+}
+```
+
+The indexer retries a failed request once with the same body, timestamp, and
+signature. A freshness window limits how long a request is accepted; it does
+not prevent duplicate deliveries within that window. Make event processing
+idempotent.
+
 ## Vault, wrapper, vesting, and split events
 
 These families are decoded from the contract topics below and listed with the
