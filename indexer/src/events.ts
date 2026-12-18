@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { getPrismaClient } from "./lib/prisma";
 import { logger } from "./lib/logger";
+import { eventsProcessed } from "./metrics";
 
 export type IndexerEventType =
   | "mint"
@@ -125,6 +126,7 @@ export async function deliverIndexerEventToWebhooks(
  * ledger ingestion.
  */
 export function publishIndexerEvent(event: IndexerEvent): void {
+  eventsProcessed.inc({ type: event.type });
   eventBus.emit("event", event);
 
   void deliverIndexerEventToWebhooks(event).catch((error: unknown) => {

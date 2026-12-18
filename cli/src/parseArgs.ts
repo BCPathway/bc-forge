@@ -20,6 +20,9 @@ import { createMultisigCommand } from "./commands/multisig.js";
 import { createInitCommand } from "./commands/init.js";
 import { createDeploymentsCommand } from "./commands/deployments.js";
 import { createCompletionsCommand } from "./commands/completions.js";
+import { createDiffCommand } from "./commands/diff.js";
+import { createGenerateMockCommand } from "./commands/generate-mock.js";
+import { createEstimateGasCommand } from "./commands/estimate-gas.js";
 import { addNetworkOptions, attachNetworkResolution } from "./network.js";
 
 const VERSION = "0.1.0";
@@ -72,7 +75,10 @@ export function buildProgram(): Command {
     .addCommand(createPauseCommand("pause"))
     .addCommand(createPauseCommand("unpause"))
     .addCommand(createMultisigCommand())
-    .addCommand(createCompletionsCommand());
+    .addCommand(createCompletionsCommand())
+    .addCommand(createDiffCommand())
+    .addCommand(createGenerateMockCommand())
+    .addCommand(createEstimateGasCommand());
 
   return program;
 }
