@@ -146,6 +146,31 @@ The route needs no bearer token. The response body is always a fixed literal,
 so no driver error text, database URL, or credential can leak to the client;
 failures are logged server-side with credentials scrubbed.
 
+## Database backups and restores
+
+Run these commands from `indexer/`. For PostgreSQL, install `pg_dump` and `psql`
+compatible with the server. Set `DATABASE_URL` to the source connection and
+`RESTORE_DATABASE_URL` to a separate, empty destination database before running:
+
+```bash
+npx tsx scripts/backup.ts --database postgres --output ./backups --filename indexer.gz
+npx tsx scripts/restore.ts ./backups/indexer.gz
+```
+
+For a SQLite file, install the `sqlite3` CLI and set `SQLITE_PATH` to the source:
+
+```bash
+npx tsx scripts/backup.ts --database sqlite --output ./backups --filename indexer.gz
+npx tsx scripts/restore.ts ./backups/indexer.gz --sqlite-output ./restored.sqlite
+```
+
+Keep the `.gz` and `.gz.metadata.json` files together. The scripts validate gzip,
+SHA-256, and archive size before restoring data. PostgreSQL restore uses one
+transaction and stops on the first SQL error. SQLite restore checks the staged
+database and refuses to replace an existing file. The backup directory and
+SQLite destination filesystem must support hard links. Only restore archives
+from a trusted source: the checksum detects corruption, not authenticity.
+
 ## Docker
 
 ### Building the Image
