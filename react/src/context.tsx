@@ -39,6 +39,7 @@ import {
   saveWalletPreference,
   saveWalletSession,
 } from "./wallets/storage";
+import { clearWalletConnectSession } from "./wallets/session";
 
 // ─── Theme (#1141) ──────────────────────────────────────────────────────────
 //
@@ -1066,6 +1067,7 @@ const WalletMachine: React.FC<WalletProviderProps> = ({
     // 3. Transition wallet state to 'disconnected' and forget session
     dispatch({ type: "disconnected" });
     clearWalletSession();
+    clearWalletConnectSession();
 
     // 4. Asynchronously invoke adapter disconnect; catch any errors gracefully
     // so state remains cleanly transitioned to 'disconnected'.
@@ -1102,6 +1104,39 @@ const WalletMachine: React.FC<WalletProviderProps> = ({
     },
     [adapterFactories],
   );
+
+  // Remembered session restore can be disabled, and network switches
+  // reconstruct client/vaultClient — keep the active adapter synchronized
+  // with the current client instances and network (#1573).
+  const prevNetworkSyncRef = useRef({
+    client,
+    vaultClient,
+    networkPassphrase,
+  });
+  useEffect(() => {
+    const prev = prevNetworkSyncRef.current;
+    if (
+      prev.client === client &&
+      prev.vaultClient === vaultClient &&
+      prev.networkPassphrase === networkPassphrase
+    ) {
+      return;
+    }
+    prevNetworkSyncRef.current = { client, vaultClient, networkPassphrase };
+
+    const adapter = state.adapter;
+    const matchesNetwork =
+      !adapter?.networkPassphrase ||
+      adapter.networkPassphrase === networkPassphrase;
+
+    if (adapter?.connected && matchesNetwork) {
+      client.setWalletAdapter(adapter);
+      vaultClient?.setWalletAdapter(adapter);
+    } else if (adapter) {
+      client.setWalletAdapter(undefined);
+      vaultClient?.setWalletAdapter(undefined);
+    }
+  }, [client, vaultClient, networkPassphrase, state.adapter]);
 
   useEffect(() => {
     if (!restoreSession) return;

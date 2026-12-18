@@ -341,6 +341,12 @@ jobs:
       - name: Build SDK dependency
         run: npm run build --workspace @bc-forge/sdk
 
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
       - name: Run tests
         run: npm test
 

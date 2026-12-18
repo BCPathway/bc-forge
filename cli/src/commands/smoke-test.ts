@@ -129,10 +129,12 @@ export function createSmokeTestCommand(): Command {
       const result = await runSmokeTest(resolved);
       if (opts.json) {
         writeJson(result);
-        if (!result.success) {
-          logger.error(result.message);
-          process.exitCode = 1;
-        }
+      } else if (result.success) {
+        logger.success(result.message);
+      }
+      if (!result.success) {
+        logger.error(result.message);
+        process.exitCode = 1;
       }
     } catch (err: unknown) {
       logger.error(err instanceof Error ? err.message : String(err));
