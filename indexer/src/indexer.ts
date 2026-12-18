@@ -47,9 +47,7 @@ export async function runIndexer() {
 
   // 2. Continuous loop
   while (true) {
-    const eventId = resolveEventId(event);
-
-  try {
+    try {
       const currentLedger = (await server.getLatestLedger()).sequence;
 
       setLatestNetworkLedger(currentLedger);
