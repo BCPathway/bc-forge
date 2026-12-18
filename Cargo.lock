@@ -286,6 +286,7 @@ dependencies = [
  "bc-forge-lifecycle",
  "bc-forge-token",
  "bc-forge-ttl",
+ "proptest",
  "soroban-sdk",
 ]
 
