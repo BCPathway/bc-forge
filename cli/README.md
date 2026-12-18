@@ -230,6 +230,35 @@ The written file looks like:
 
 ---
 
+### `ttl`, `sign`, `events` and profiles
+
+```bash
+# Remaining TTL of the contract instance and Wasm code, then extend both
+bc-forge ttl inspect C...
+bc-forge ttl bump C... --ledgers 500000
+
+# Offline review and signing. The secret comes from STELLAR_SECRET_KEY
+bc-forge sign --envelope @unsigned.xdr --network testnet
+
+# Recent events, or stream them
+bc-forge events --contract C... --tail --topic mint
+```
+
+`ttl` does not cover persistent data entries, because RPC cannot list them. `sign` signs the envelope only, not Soroban address authorization entries.
+
+Profiles in `.bc-forge.json` override top-level keys when selected with `--profile <name>` or `BC_FORGE_PROFILE`. Each key replaces the base value as a whole:
+
+```json
+{
+  "name": "Forge",
+  "symbol": "FRG",
+  "network": "testnet",
+  "profiles": {
+    "prod": { "network": "mainnet", "rpcUrl": "https://mainnet.sorobanrpc.com" }
+  }
+}
+```
+
 ### `check-status`
 
 Pings all deployed contracts defined under `contracts` in `.bc-forge.json` via Soroban RPC and reports latency and reachability status.

@@ -20,6 +20,9 @@ import { createMultisigCommand } from "./commands/multisig.js";
 import { createInitCommand } from "./commands/init.js";
 import { createDeploymentsCommand } from "./commands/deployments.js";
 import { createCompletionsCommand } from "./commands/completions.js";
+import { createTtlCommand } from "./commands/ttl.js";
+import { createSignCommand } from "./commands/sign.js";
+import { createEventsCommand } from "./commands/events.js";
 import { addNetworkOptions, attachNetworkResolution } from "./network.js";
 
 const VERSION = "0.1.0";
@@ -51,6 +54,10 @@ export function buildProgram(): Command {
     });
 
   addNetworkOptions(program, { withDefault: true });
+  program.option(
+    "--profile <name>",
+    "Apply profiles.<name> from .bc-forge.json (or set BC_FORGE_PROFILE)",
+  );
   attachNetworkResolution(program);
 
   program
@@ -72,7 +79,10 @@ export function buildProgram(): Command {
     .addCommand(createPauseCommand("pause"))
     .addCommand(createPauseCommand("unpause"))
     .addCommand(createMultisigCommand())
-    .addCommand(createCompletionsCommand());
+    .addCommand(createCompletionsCommand())
+    .addCommand(createTtlCommand())
+    .addCommand(createSignCommand())
+    .addCommand(createEventsCommand());
 
   return program;
 }

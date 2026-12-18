@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { StrKey } from "@stellar/stellar-sdk";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -199,6 +200,50 @@ export function validateConfig(data: unknown): ConfigValidationResult {
   };
 }
 
+let selectedProfile: string | undefined;
+
+/** Select the `profiles.<name>` block to apply; `undefined` clears it. */
+export function setActiveProfile(name: string | undefined): void {
+  selectedProfile = name?.trim() || undefined;
+}
+
+/** The `--profile` value, falling back to `BC_FORGE_PROFILE`. */
+export function getActiveProfile(): string | undefined {
+  return selectedProfile ?? (process.env.BC_FORGE_PROFILE?.trim() || undefined);
+}
+
+/**
+ * Overlay the profile's keys on the base configuration. Each key a profile
+ * sets replaces the base value as a whole.
+ */
+function applyProfile(data: any, name: string): Record<string, unknown> {
+  const profiles = data?.profiles;
+  if (!profiles || !Object.hasOwn(profiles, name)) {
+    const known = Object.keys(profiles ?? {}).join(", ") || "none";
+    throw new Error(`Unknown profile "${name}". Defined profiles: ${known}.`);
+  }
+  return { ...data, ...profiles[name] };
+}
+
+/**
+ * With a profile active, write changed keys into that profile so that profile
+ * values never leak into the base configuration.
+ */
+function foldIntoProfile(
+  config: BcForgeConfig,
+  targetPath: string,
+  name: string,
+): BcForgeConfig {
+  const raw = JSON.parse(fs.readFileSync(targetPath, "utf-8"));
+  const merged = validateConfig(applyProfile(raw, name)).config ?? raw;
+  for (const [key, value] of Object.entries(config)) {
+    if (key !== "profiles" && !isDeepStrictEqual(value, merged[key])) {
+      raw.profiles[name][key] = value;
+    }
+  }
+  return raw;
+}
+
 /**
  * Loads and validates .bc-forge.json deployment configuration.
  * @param customPath Optional custom file path. Defaults to `.bc-forge.json` in the current working directory.
@@ -247,6 +292,15 @@ export function loadConfigFile(customPath?: string): ConfigParseResult {
     };
   }
 
+  const profile = getActiveProfile();
+  if (profile) {
+    try {
+      parsedJson = applyProfile(parsedJson, profile);
+    } catch (err: any) {
+      return { success: false, errors: [err.message], filePath: targetPath };
+    }
+  }
+
   const validation = validateConfig(parsedJson);
   if (!validation.valid) {
     return {
@@ -284,7 +338,12 @@ export function saveConfigFile(
   }
 
   try {
-    const jsonString = JSON.stringify(validation.config, null, 2);
+    const profile = getActiveProfile();
+    const output =
+      profile && fs.existsSync(targetPath)
+        ? foldIntoProfile(validation.config!, targetPath, profile)
+        : validation.config;
+    const jsonString = JSON.stringify(output, null, 2);
     fs.writeFileSync(targetPath, jsonString, "utf-8");
     return {
       success: true,
