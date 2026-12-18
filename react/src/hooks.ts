@@ -597,7 +597,6 @@ export const DEFAULT_BALANCE_TIMEOUT_MS = 10_000;
  */
 export const DEFAULT_BALANCE_POLL_INTERVAL_MS = 15_000;
 
-
 /**
  * Configuration options for {@link useBalance} and {@link useWalletBalancePolling}.
  */
@@ -832,7 +831,7 @@ export function useBalance(
   } else if (optionalClient) {
     client = optionalClient;
   } else {
-    client = useBcForgeClient();
+    throw new Error("useBcForgeClient must be used within a BcForgeProvider");
   }
 
   const wallet = useWallet();
@@ -860,125 +859,125 @@ export function useBalance(
     };
   }, []);
 
-  const fetchBalance = useCallback(async (): Promise<WalletBalancesSnapshot | null> => {
-    if (!enabled || !client || !resolvedAddress) {
-      return null;
-    }
-
-    // Validate address format when an explicit 56-char or malformed address is detected
-    if (
-      resolvedAddress.length === 56 &&
-      !isValidStellarAddress(resolvedAddress)
-    ) {
-      const invalidErr = new Error(
-        `Invalid Stellar address format: "${resolvedAddress}".`,
-      );
-      if (mountedRef.current) {
-        setError(invalidErr);
-        setLoading(false);
+  const fetchBalance =
+    useCallback(async (): Promise<WalletBalancesSnapshot | null> => {
+      if (!enabled || !client || !resolvedAddress) {
+        return null;
       }
-      return null;
-    }
 
-    if (
-      !/^[GC][A-Z0-9_]+$/i.test(resolvedAddress)
-    ) {
-      const invalidErr = new Error(
-        `Invalid Stellar address format: "${resolvedAddress}".`,
-      );
-      if (mountedRef.current) {
-        setError(invalidErr);
-        setLoading(false);
+      // Validate address format when an explicit 56-char or malformed address is detected
+      if (
+        resolvedAddress.length === 56 &&
+        !isValidStellarAddress(resolvedAddress)
+      ) {
+        const invalidErr = new Error(
+          `Invalid Stellar address format: "${resolvedAddress}".`,
+        );
+        if (mountedRef.current) {
+          setError(invalidErr);
+          setLoading(false);
+        }
+        return null;
       }
-      return null;
-    }
 
-    const currentRequestId = ++requestIdRef.current;
+      if (!/^[GC][A-Z0-9_]+$/i.test(resolvedAddress)) {
+        const invalidErr = new Error(
+          `Invalid Stellar address format: "${resolvedAddress}".`,
+        );
+        if (mountedRef.current) {
+          setError(invalidErr);
+          setLoading(false);
+        }
+        return null;
+      }
 
-    if (mountedRef.current) {
-      setLoading(true);
-      setError(null);
-    }
+      const currentRequestId = ++requestIdRef.current;
 
-    try {
-      const tokenPromise = withRpcTimeout(
-        client.getBalance(resolvedAddress),
-        timeoutMs,
-        "RPC balance query timed out.",
-      );
-
-      const nativePromise = includeNative
-        ? withRpcTimeout(
-            queryNativeXlmBalance(client, resolvedAddress, fetchNativeBalance),
-            timeoutMs,
-            "Native XLM balance query timed out.",
-          ).catch((err) => {
-            if (fetchNativeBalance) throw err;
-            return null;
-          })
-        : Promise.resolve(null);
-
-      const rolesPromise = includeRoles
-        ? withRpcTimeout(
-            queryRoleHierarchy(client, resolvedAddress, fetchRoles),
-            timeoutMs,
-            "Role hierarchy query timed out.",
-          ).catch((err) => {
-            if (fetchRoles) throw err;
-            return null;
-          })
-        : Promise.resolve(null);
-
-      const [rawTokenBalance, resolvedNative, resolvedRoles] = await Promise.all([
-        tokenPromise,
-        nativePromise,
-        rolesPromise,
-      ]);
-
-      const tokenBalance =
-        typeof rawTokenBalance === "bigint"
-          ? rawTokenBalance
-          : BigInt(rawTokenBalance as string | number);
-
-      const updatedAt = Date.now();
-      const snapshot: WalletBalancesSnapshot = {
-        tokenBalance,
-        nativeBalance: resolvedNative,
-        roles: resolvedRoles,
-        lastUpdatedAt: updatedAt,
-      };
-
-      if (mountedRef.current && currentRequestId === requestIdRef.current) {
-        setData(tokenBalance);
-        setNativeBalance(resolvedNative);
-        setRoles(resolvedRoles);
-        setLastUpdatedAt(updatedAt);
+      if (mountedRef.current) {
+        setLoading(true);
         setError(null);
       }
 
-      return snapshot;
-    } catch (err) {
-      const rawError = err instanceof Error ? err : new Error(String(err));
-      const normalized = normalizeMetadataError(rawError);
-      if (mountedRef.current && currentRequestId === requestIdRef.current) {
-        setError(normalized);
+      try {
+        const tokenPromise = withRpcTimeout(
+          client.getBalance(resolvedAddress),
+          timeoutMs,
+          "RPC balance query timed out.",
+        );
+
+        const nativePromise = includeNative
+          ? withRpcTimeout(
+              queryNativeXlmBalance(
+                client,
+                resolvedAddress,
+                fetchNativeBalance,
+              ),
+              timeoutMs,
+              "Native XLM balance query timed out.",
+            ).catch((err) => {
+              if (fetchNativeBalance) throw err;
+              return null;
+            })
+          : Promise.resolve(null);
+
+        const rolesPromise = includeRoles
+          ? withRpcTimeout(
+              queryRoleHierarchy(client, resolvedAddress, fetchRoles),
+              timeoutMs,
+              "Role hierarchy query timed out.",
+            ).catch((err) => {
+              if (fetchRoles) throw err;
+              return null;
+            })
+          : Promise.resolve(null);
+
+        const [rawTokenBalance, resolvedNative, resolvedRoles] =
+          await Promise.all([tokenPromise, nativePromise, rolesPromise]);
+
+        const tokenBalance =
+          typeof rawTokenBalance === "bigint"
+            ? rawTokenBalance
+            : BigInt(rawTokenBalance as string | number);
+
+        const updatedAt = Date.now();
+        const snapshot: WalletBalancesSnapshot = {
+          tokenBalance,
+          nativeBalance: resolvedNative,
+          roles: resolvedRoles,
+          lastUpdatedAt: updatedAt,
+        };
+
+        if (mountedRef.current && currentRequestId === requestIdRef.current) {
+          setData(tokenBalance);
+          setNativeBalance(resolvedNative);
+          setRoles(resolvedRoles);
+          setLastUpdatedAt(updatedAt);
+          setError(null);
+        }
+
+        return snapshot;
+      } catch (err) {
+        const rawError = err instanceof Error ? err : new Error(String(err));
+        const normalized = normalizeMetadataError(rawError);
+        if (mountedRef.current && currentRequestId === requestIdRef.current) {
+          setError(normalized);
+        }
+        return null;
+      } finally {
+        if (mountedRef.current && currentRequestId === requestIdRef.current) {
+          setLoading(false);
+        }
       }
-      return null;
-    } finally {
-      if (mountedRef.current && currentRequestId === requestIdRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [
-    enabled,
-    client,
-    resolvedAddress,
-    timeoutMs,
-    includeNative,
-    includeRoles,
-    fetchNativeBalance,
-    fetchRoles,
-  ]);
+    }, [
+      enabled,
+      client,
+      resolvedAddress,
+      timeoutMs,
+      includeNative,
+      includeRoles,
+      fetchNativeBalance,
+      fetchRoles,
+    ]);
 
   // Eagerly fetch on mount / when address or connection state transitions to connected,
   // and clear stale data when disconnected.
@@ -3558,11 +3557,7 @@ export function useRbacRoles(
   address: string | undefined | null,
   options: UseRbacRolesOptions = {},
 ): UseRbacRolesResult {
-  const {
-    client: clientOption,
-    enabled = true,
-    pollIntervalMs,
-  } = options;
+  const { client: clientOption, enabled = true, pollIntervalMs } = options;
 
   const optionalClient = useOptionalBcForgeClient();
   let client: bcForgeClient | null = null;
@@ -3638,7 +3633,8 @@ export function useRbacRoles(
       }
       return result;
     } catch (err) {
-      const normalizedError = err instanceof Error ? err : new Error(String(err));
+      const normalizedError =
+        err instanceof Error ? err : new Error(String(err));
       if (mountedRef.current) {
         setError(normalizedError);
       }
@@ -3659,7 +3655,13 @@ export function useRbacRoles(
   }, [enabled, address, client, fetchRoles]);
 
   useEffect(() => {
-    if (!enabled || !address?.trim() || !client || !pollIntervalMs || pollIntervalMs <= 0) {
+    if (
+      !enabled ||
+      !address?.trim() ||
+      !client ||
+      !pollIntervalMs ||
+      pollIntervalMs <= 0
+    ) {
       return;
     }
     const timer = setInterval(() => {
@@ -3673,7 +3675,8 @@ export function useRbacRoles(
   return {
     roles,
     data,
-    loading: enabled && Boolean(address?.trim()) && client !== null ? loading : false,
+    loading:
+      enabled && Boolean(address?.trim()) && client !== null ? loading : false,
     error,
     refetch: fetchRoles,
   };
@@ -3770,7 +3773,9 @@ export function useRoleAdmins(
   }
 
   const [admins, setAdmins] = useState<string[]>([]);
-  const [roleAdmins, setRoleAdmins] = useState<Partial<Record<Role, string>>>({});
+  const [roleAdmins, setRoleAdmins] = useState<Partial<Record<Role, string>>>(
+    {},
+  );
   const [superAdmins, setSuperAdmins] = useState<string[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<Error | null>(null);
@@ -3859,7 +3864,10 @@ export function useRoleAdmins(
         await Promise.all(
           candidateAddresses.map(async (candidate) => {
             try {
-              const isSuper = await client!.hasRole(roleObj.SuperAdmin, candidate);
+              const isSuper = await client!.hasRole(
+                roleObj.SuperAdmin,
+                candidate,
+              );
               if (isSuper) {
                 activeAdminSet.add(candidate);
                 if (!verifiedSuperAdmins.includes(candidate)) {
@@ -3883,7 +3891,8 @@ export function useRoleAdmins(
       }
       return adminList;
     } catch (err) {
-      const normalizedError = err instanceof Error ? err : new Error(String(err));
+      const normalizedError =
+        err instanceof Error ? err : new Error(String(err));
       if (mountedRef.current) {
         setError(normalizedError);
       }
@@ -5707,4 +5716,158 @@ export function useRateLimitStatus(
   const isThrottled = data ? data.isThrottled : false;
 
   return { data, loading, error, isThrottled, refetch };
+}
+
+// ─── Vesting and Split hooks (#1345) ───────────────────────────────────────
+
+/** Result shape returned by vesting/split write actions. */
+export interface ContractActionResult {
+  success: boolean;
+  hash?: string;
+  error?: string;
+}
+
+/** Minimal write client the claim hook needs; implemented by a vesting contract client. */
+export interface VestingClaimClientLike {
+  /** Submits the vesting contract `release(beneficiary)` transaction via the wallet adapter. */
+  claim(contractId: string, beneficiary: string): Promise<ContractActionResult>;
+}
+
+export interface UseVestingClaimResult {
+  isClaiming: boolean;
+  error: Error | null;
+  /** Execute the claim transaction. Rejects with a normalised error on failure. */
+  claim: () => Promise<ContractActionResult>;
+}
+
+/**
+ * Claim vested tokens for a beneficiary (#1345). Pair with
+ * {@link useVestingSchedule} (read side) and refetch after a successful claim.
+ */
+export function useVestingClaim(
+  contractId: string | undefined,
+  beneficiaryAddress: string | undefined,
+  client: VestingClaimClientLike | undefined,
+): UseVestingClaimResult {
+  const [isClaiming, setIsClaiming] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+
+  const claim = useCallback(async () => {
+    if (!client || !contractId || !beneficiaryAddress) {
+      throw new Error(
+        "Vesting client, contract id and beneficiary are required",
+      );
+    }
+    setIsClaiming(true);
+    setError(null);
+    try {
+      const result = await client.claim(contractId, beneficiaryAddress);
+      if (!result.success) setError(new Error(result.error ?? "Claim failed"));
+      return result;
+    } catch (err) {
+      const e = normalizeHookError(err, "release");
+      setError(e);
+      throw e;
+    } finally {
+      setIsClaiming(false);
+    }
+  }, [client, contractId, beneficiaryAddress]);
+
+  return { isClaiming, error, claim };
+}
+
+export type SplitPayoutStatus = "Success" | "Failed";
+
+export interface SplitPayoutRow {
+  invoiceId: number | bigint;
+  recipient: string;
+  amount: bigint;
+  status: SplitPayoutStatus;
+}
+
+/** Minimal client shape the split hook needs; implemented by a split contract client. */
+export interface SplitClientLike {
+  getSplitHistory(contractId: string): Promise<SplitPayoutRow[]>;
+  /** Calls the contract `retry_failed_payout` for one failed row. */
+  retryFailed(
+    contractId: string,
+    invoiceId: number | bigint,
+    recipient: string,
+  ): Promise<ContractActionResult>;
+}
+
+export interface UseSplitHistoryResult {
+  payouts: SplitPayoutRow[];
+  failedCount: number;
+  isLoading: boolean;
+  isRetrying: boolean;
+  error: Error | null;
+  /** Retry every failed payout sequentially, then refresh. Returns how many succeeded. */
+  retryFailed: () => Promise<number>;
+  refresh: () => Promise<void>;
+}
+
+/** Load split payout history and expose a `retryFailed` action. */
+export function useSplitHistory(
+  contractId: string | undefined,
+  client: SplitClientLike | undefined,
+): UseSplitHistoryResult {
+  const [payouts, setPayouts] = useState<SplitPayoutRow[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isRetrying, setIsRetrying] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+
+  const refresh = useCallback(async () => {
+    if (!client || !contractId) return;
+    setIsLoading(true);
+    try {
+      setPayouts(await client.getSplitHistory(contractId));
+      setError(null);
+    } catch (err) {
+      setError(normalizeHookError(err, "get_invoice"));
+    } finally {
+      setIsLoading(false);
+    }
+  }, [client, contractId]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const retryFailed = useCallback(async () => {
+    if (!client || !contractId) {
+      throw new Error("Split client and contract id are required");
+    }
+    setIsRetrying(true);
+    let ok = 0;
+    try {
+      for (const row of payouts.filter((p) => p.status === "Failed")) {
+        const res = await client.retryFailed(
+          contractId,
+          row.invoiceId,
+          row.recipient,
+        );
+        if (res.success) ok += 1;
+        else setError(new Error(res.error ?? "Retry failed"));
+      }
+      await refresh();
+      return ok;
+    } catch (err) {
+      const e = normalizeHookError(err, "retry_failed_payout");
+      setError(e);
+      throw e;
+    } finally {
+      setIsRetrying(false);
+    }
+  }, [client, contractId, payouts, refresh]);
+
+  return {
+    payouts,
+    failedCount: payouts.filter((p) => p.status === "Failed").length,
+    isLoading,
+    isRetrying,
+    error,
+    retryFailed,
+    refresh,
+  };
 }

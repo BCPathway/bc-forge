@@ -19,6 +19,9 @@ mod test;
 mod fuzz_mint;
 
 #[cfg(test)]
+mod compliance;
+
+#[cfg(test)]
 mod lockup;
 
 #[cfg(test)]
@@ -28,8 +31,8 @@ use bc_forge_admin as admin;
 use bc_forge_ttl as ttl;
 use soroban_sdk::token::TokenInterface;
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, Address, BytesN, Env, String, TryIntoVal,
-    Val, Vec,
+    contract, contracterror, contractimpl, contracttype, symbol_short, Address, BytesN, Env,
+    String, TryIntoVal, Val, Vec,
 };
 
 /// A mint recipient with an amount.
@@ -90,19 +93,38 @@ pub enum DataKey {
     FeeExemption(Address),
     /// Nonce for contract wallet batch execution replay protection.
     Nonce(Address),
-    /// Recorded live-until ledger from the most recent instance TTL extension.
+    /// Set once by `lock_metadata`; permanently freezes name and symbol.
+    MetadataLocked,
+    /// Set while minting alone is paused (`pause_mints`).
+    MintPaused,
+    /// Set while transfers alone are paused (`pause_transfers`).
+    TransferPaused,
+    /// Account frozen by a compliance officer (#1333).
+    Frozen(Address),
+    /// Active transfer filter mode (#1334).
+    FilterMode,
+    /// Allowlist/denylist membership per address (#1334).
+    AddressFilter(Address),
+    /// Whether peer-to-peer transfers are enabled (#1335).
+    IsTransferable,
+    /// Address nominated to become admin via two-step handoff (#1337).
+    PendingOwner,
+    /// Per-minter issuance budget (remaining allowance) in token units.
+    MinterAllowance(Address),
+    /// Scheduled mint stream by id.
+    MintStream(u64),
+    /// Next mint stream id counter.
+    NextMintStreamId,
+    /// Recorded live-until ledger for instance TTL diagnostics.
     InstanceLiveUntil,
 }
 
-/// Instance TTL and the count of known singleton token keys.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StorageInfo {
-    /// Estimated remaining ledgers until instance TTL expiration (recorded live-until minus current ledger).
-    pub instance_ttl: u32,
-    /// Number of active singleton configuration keys stored in instance storage.
-    pub instance_keys: u32,
-}
+/// Transfer filter disabled.
+pub const FILTER_NONE: u32 = 0;
+/// Only allowlisted addresses may send or receive.
+pub const FILTER_ALLOWLIST: u32 = 1;
+/// Denylisted addresses may neither send nor receive.
+pub const FILTER_DENYLIST: u32 = 2;
 
 /// Fee configuration for dynamic contract fee charging.
 ///
@@ -149,6 +171,26 @@ pub struct LockupState {
     /// Unix timestamp (seconds since epoch) at which the locked tokens
     /// become withdrawable.
     pub unlock_timestamp: u64,
+}
+
+/// A scheduled mint stream that mints tokens to a recipient over time.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[contracttype]
+pub struct MintStream {
+    pub recipient: Address,
+    pub total_amount: i128,
+    pub minted_amount: i128,
+    pub start_ledger: u32,
+    pub end_ledger: u32,
+    pub cliff_ledger: u32,
+}
+
+/// Instance storage footprint and TTL diagnostics.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[contracttype]
+pub struct StorageInfo {
+    pub instance_ttl: u32,
+    pub instance_keys: u32,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -203,6 +245,26 @@ pub enum TokenError {
     LockupNotFound = 21,
     /// The holder's lock has not reached its unlock timestamp.
     TokensStillLocked = 22,
+    /// The sender or recipient account is frozen.
+    AccountFrozen = 24,
+    /// The sender or recipient is rejected by the active allowlist/denylist.
+    AddressNotAllowed = 25,
+    /// Transfers are disabled (soulbound token).
+    TransfersDisabled = 26,
+    /// Invalid filter mode value.
+    InvalidFilterMode = 27,
+    /// No pending ownership transfer exists.
+    NoPendingOwner = 28,
+    /// Caller is not the pending owner.
+    NotPendingOwner = 29,
+    /// The account cannot be frozen (contract itself).
+    CannotFreezeReserve = 30,
+    /// The caller lacks the required role.
+    Unauthorized = 31,
+    /// Name and symbol were permanently locked by `lock_metadata`.
+    MetadataImmutable = 32,
+    /// The minter has no configured issuance budget or has exceeded it.
+    MinterQuotaExceeded = 23,
 }
 
 #[contract]
@@ -232,6 +294,53 @@ impl BcForgeToken {
         }
     }
 
+    fn flag_set(env: &Env, key: DataKey) -> bool {
+        env.storage().instance().get(&key).unwrap_or(false)
+    }
+
+    /// Rejects while minting is paused, either by the master pause or `pause_mints`.
+    fn ensure_mints_not_paused(env: &Env) -> Result<(), TokenError> {
+        Self::ensure_not_paused(env)?;
+        if Self::flag_set(env, DataKey::MintPaused) {
+            return Err(TokenError::ContractPaused);
+        }
+        Ok(())
+    }
+
+    /// Rejects while transfers are paused, either by the master pause or `pause_transfers`.
+    fn ensure_transfers_not_paused(env: &Env) -> Result<(), TokenError> {
+        Self::ensure_not_paused(env)?;
+        if Self::flag_set(env, DataKey::TransferPaused) {
+            return Err(TokenError::ContractPaused);
+        }
+        Ok(())
+    }
+
+    fn set_scope_paused(
+        env: &Env,
+        caller: &Address,
+        key: DataKey,
+        scope: soroban_sdk::Symbol,
+        paused: bool,
+    ) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(env);
+        Self::ensure_initialized(env)?;
+        if !admin::is_admin_or_pauser(env, caller) {
+            return Err(TokenError::ContractPaused);
+        }
+        caller.require_auth();
+        if Self::flag_set(env, key.clone()) == paused {
+            return Err(if paused {
+                TokenError::AlreadyPaused
+            } else {
+                TokenError::NotPaused
+            });
+        }
+        env.storage().instance().set(&key, &paused);
+        events::emit_scope_paused(env, caller, scope, paused);
+        Ok(())
+    }
+
     fn read_balance(env: &Env, address: &Address) -> i128 {
         env.storage()
             .persistent()
@@ -248,20 +357,20 @@ impl BcForgeToken {
     fn read_supply(env: &Env) -> i128 {
         let key = DataKey::Supply;
         if env.storage().instance().has(&key) {
-            ttl::extend_instance_ttl(env);
+            Self::extend_instance_ttl(env);
         }
         env.storage().instance().get(&key).unwrap_or(0)
     }
 
     fn write_supply(env: &Env, supply: i128) {
         env.storage().instance().set(&DataKey::Supply, &supply);
-        ttl::extend_instance_ttl(env);
+        Self::extend_instance_ttl(env);
     }
 
     fn read_max_supply(env: &Env) -> i128 {
         let key = DataKey::MaxSupply;
         if env.storage().instance().has(&key) {
-            ttl::extend_instance_ttl(env);
+            Self::extend_instance_ttl(env);
         }
         env.storage().instance().get(&key).unwrap_or(i128::MAX)
     }
@@ -270,7 +379,7 @@ impl BcForgeToken {
         env.storage()
             .instance()
             .set(&DataKey::MaxSupply, &max_supply);
-        ttl::extend_instance_ttl(env);
+        Self::extend_instance_ttl(env);
     }
 
     fn remove_legacy_allowance_exp(env: &Env, from: &Address, spender: &Address) {
@@ -334,15 +443,6 @@ impl BcForgeToken {
         }
     }
 
-    fn extend_instance_ttl_for_call(env: &Env) {
-        ttl::extend_instance_ttl(env);
-        Self::remember_instance_extension(
-            env,
-            ttl::INSTANCE_LIFETIME_THRESHOLD,
-            ttl::INSTANCE_BUMP_AMOUNT,
-        );
-    }
-
     fn read_recorded_live_until(env: &Env) -> u32 {
         env.storage()
             .instance()
@@ -364,11 +464,24 @@ impl BcForgeToken {
         }
     }
 
-    fn get_instance_ttl_internal(env: &Env) -> u32 {
+    fn extend_instance_ttl(env: &Env) {
+        ttl::extend_instance_ttl(env);
+        Self::remember_instance_extension(
+            env,
+            ttl::INSTANCE_LIFETIME_THRESHOLD,
+            ttl::INSTANCE_BUMP_AMOUNT,
+        );
+    }
+
+    fn extend_instance_ttl_for_call(env: &Env) {
+        Self::extend_instance_ttl(env);
+    }
+
+    fn get_instance_ttl_value(env: &Env) -> u32 {
         Self::read_recorded_live_until(env).saturating_sub(env.ledger().sequence())
     }
 
-    fn get_storage_key_counts_internal(env: &Env) -> u32 {
+    fn get_storage_key_counts_value(env: &Env) -> u32 {
         let keys = [
             DataKey::Decimals,
             DataKey::Name,
@@ -378,9 +491,15 @@ impl BcForgeToken {
             DataKey::Treasury,
             DataKey::FeeConfig,
         ];
-        keys.iter()
-            .filter(|key| env.storage().instance().has(*key))
-            .count() as u32
+        let mut count = 0u32;
+        let mut i = 0;
+        while i < keys.len() {
+            if env.storage().instance().has(&keys[i]) {
+                count += 1;
+            }
+            i += 1;
+        }
+        count
     }
 
     fn write_allowance(env: &Env, from: &Address, spender: &Address, amount: i128, exp: u32) {
@@ -397,17 +516,144 @@ impl BcForgeToken {
         to: &Address,
         amount: i128,
     ) -> Result<(), TokenError> {
+        Self::ensure_transferable(env)?;
+        Self::check_frozen_and_filter(env, from, to)?;
+        let fee = Self::calculate_transfer_fee(env, from, amount);
+        let required = amount.checked_add(fee).ok_or(TokenError::InvalidAmount)?;
         let from_balance = Self::read_balance(env, from);
-        if Self::get_spendable_balance(env, from) < amount {
+        if Self::get_spendable_balance(env, from) < required {
             return Err(TokenError::InsufficientBalance);
         }
 
-        if from != to {
-            let to_balance = Self::read_balance(env, to);
+        let treasury = if fee > 0 {
+            Some(Self::read_treasury(env)?)
+        } else {
+            None
+        };
+
+        if from == to {
+            if fee > 0 && treasury.as_ref() != Some(from) {
+                let treasury = treasury.as_ref().expect("fee treasury configured");
+                let treasury_balance = Self::read_balance(env, treasury);
+                Self::write_balance(env, from, from_balance - fee);
+                Self::write_balance(env, treasury, treasury_balance + fee);
+                events::emit_fee_charged(env, from, treasury, fee);
+            }
+            return Ok(());
+        }
+
+        let treasury_is_recipient = treasury.as_ref() == Some(to);
+        let treasury_is_sender = treasury.as_ref() == Some(from);
+
+        if treasury_is_sender {
             Self::write_balance(env, from, from_balance - amount);
-            Self::write_balance(env, to, to_balance + amount);
+        } else {
+            Self::write_balance(env, from, from_balance - required);
+        }
+
+        let to_balance = Self::read_balance(env, to);
+        let recipient_amount = if treasury_is_recipient {
+            amount + fee
+        } else {
+            amount
+        };
+        Self::write_balance(env, to, to_balance + recipient_amount);
+
+        if let Some(treasury) = treasury {
+            if !treasury_is_sender && !treasury_is_recipient {
+                let treasury_balance = Self::read_balance(env, &treasury);
+                Self::write_balance(env, &treasury, treasury_balance + fee);
+            }
+        }
+
+        if fee > 0 {
+            let treasury = Self::read_treasury(env)?;
+            events::emit_fee_charged(env, from, &treasury, fee);
         }
         Ok(())
+    }
+
+    fn is_transferable_flag(env: &Env) -> bool {
+        env.storage()
+            .instance()
+            .get(&DataKey::IsTransferable)
+            .unwrap_or(true)
+    }
+
+    fn ensure_transferable(env: &Env) -> Result<(), TokenError> {
+        if Self::is_transferable_flag(env) {
+            Ok(())
+        } else {
+            Err(TokenError::TransfersDisabled)
+        }
+    }
+
+    fn is_frozen_internal(env: &Env, account: &Address) -> bool {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Frozen(account.clone()))
+            .unwrap_or(false)
+    }
+
+    fn read_filter_mode(env: &Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::FilterMode)
+            .unwrap_or(FILTER_NONE)
+    }
+
+    fn read_filter_status(env: &Env, account: &Address) -> bool {
+        env.storage()
+            .persistent()
+            .get(&DataKey::AddressFilter(account.clone()))
+            .unwrap_or(false)
+    }
+
+    fn check_frozen_and_filter(env: &Env, from: &Address, to: &Address) -> Result<(), TokenError> {
+        if Self::is_frozen_internal(env, from) || Self::is_frozen_internal(env, to) {
+            return Err(TokenError::AccountFrozen);
+        }
+        match Self::read_filter_mode(env) {
+            FILTER_ALLOWLIST
+                if !Self::read_filter_status(env, from) || !Self::read_filter_status(env, to) =>
+            {
+                return Err(TokenError::AddressNotAllowed);
+            }
+            FILTER_DENYLIST
+                if Self::read_filter_status(env, from) || Self::read_filter_status(env, to) =>
+            {
+                return Err(TokenError::AddressNotAllowed);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Mint-side filter check: recipient must pass the active filter and not be frozen.
+    fn check_recipient(env: &Env, to: &Address) -> Result<(), TokenError> {
+        if Self::is_frozen_internal(env, to) {
+            return Err(TokenError::AccountFrozen);
+        }
+        match Self::read_filter_mode(env) {
+            FILTER_ALLOWLIST if !Self::read_filter_status(env, to) => {
+                Err(TokenError::AddressNotAllowed)
+            }
+            FILTER_DENYLIST if Self::read_filter_status(env, to) => {
+                Err(TokenError::AddressNotAllowed)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn require_compliance_or_super_admin(env: &Env, caller: &Address) -> Result<(), TokenError> {
+        if admin::has_role(env, admin::Role::Compliance, caller)
+            || admin::has_role(env, admin::Role::SuperAdmin, caller)
+        {
+            caller.require_auth();
+            Ok(())
+        } else {
+            Err(TokenError::Unauthorized)
+        }
     }
 
     fn internal_mint(
@@ -420,6 +666,7 @@ impl BcForgeToken {
             return Err(TokenError::InvalidAmount);
         }
 
+        Self::check_recipient(env, to)?;
         let max_supply = Self::read_max_supply(env);
         let new_supply = Self::read_supply(env) + amount;
         if new_supply > max_supply {
@@ -449,26 +696,26 @@ impl BcForgeToken {
 
     fn write_fee_config(env: &Env, config: &FeeConfig) {
         env.storage().instance().set(&DataKey::FeeConfig, config);
-        ttl::extend_instance_ttl(env);
+        Self::extend_instance_ttl(env);
     }
 
     fn write_treasury(env: &Env, treasury: &Address) {
         env.storage().instance().set(&DataKey::Treasury, treasury);
-        ttl::extend_instance_ttl(env);
+        Self::extend_instance_ttl(env);
     }
 
     fn write_fee_exemption(env: &Env, address: &Address, exemption: &FeeExemption) {
         env.storage()
             .instance()
             .set(&DataKey::FeeExemption(address.clone()), exemption);
-        ttl::extend_instance_ttl(env);
+        Self::extend_instance_ttl(env);
     }
 
     fn delete_fee_exemption(env: &Env, address: &Address) {
         env.storage()
             .instance()
             .remove(&DataKey::FeeExemption(address.clone()));
-        ttl::extend_instance_ttl(env);
+        Self::extend_instance_ttl(env);
     }
 
     fn read_nonce(env: &Env, address: &Address) -> u64 {
@@ -482,6 +729,85 @@ impl BcForgeToken {
         env.storage()
             .persistent()
             .set(&DataKey::Nonce(address.clone()), &nonce);
+    }
+
+    fn read_minter_allowance(env: &Env, minter: &Address) -> Option<i128> {
+        env.storage()
+            .instance()
+            .get(&DataKey::MinterAllowance(minter.clone()))
+    }
+
+    fn write_minter_allowance(env: &Env, minter: &Address, allowance: i128) {
+        env.storage()
+            .instance()
+            .set(&DataKey::MinterAllowance(minter.clone()), &allowance);
+        Self::extend_instance_ttl(env);
+    }
+
+    fn consume_minter_allowance(
+        env: &Env,
+        minter: &Address,
+        amount: i128,
+    ) -> Result<(), TokenError> {
+        let allowance =
+            Self::read_minter_allowance(env, minter).ok_or(TokenError::MinterQuotaExceeded)?;
+        if allowance < amount {
+            return Err(TokenError::MinterQuotaExceeded);
+        }
+        Self::write_minter_allowance(env, minter, allowance - amount);
+        Ok(())
+    }
+
+    fn read_next_mint_stream_id(env: &Env) -> u64 {
+        env.storage()
+            .instance()
+            .get(&DataKey::NextMintStreamId)
+            .unwrap_or(0u64)
+    }
+
+    fn write_next_mint_stream_id(env: &Env, id: u64) {
+        env.storage()
+            .instance()
+            .set(&DataKey::NextMintStreamId, &id);
+        Self::extend_instance_ttl(env);
+    }
+
+    fn read_mint_stream(env: &Env, stream_id: u64) -> Result<MintStream, TokenError> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::MintStream(stream_id))
+            .ok_or(TokenError::InvalidAmount)
+    }
+
+    fn write_mint_stream(env: &Env, stream_id: u64, stream: &MintStream) {
+        env.storage()
+            .persistent()
+            .set(&DataKey::MintStream(stream_id), stream);
+    }
+
+    fn claimable_stream_amount(stream: &MintStream, current_ledger: u32) -> i128 {
+        let vested = if current_ledger < stream.cliff_ledger {
+            0
+        } else if current_ledger >= stream.end_ledger {
+            stream.total_amount
+        } else {
+            let elapsed = (current_ledger - stream.start_ledger) as i128;
+            let duration = (stream.end_ledger - stream.start_ledger) as i128;
+            if duration <= 0 {
+                stream.total_amount
+            } else {
+                stream
+                    .total_amount
+                    .saturating_mul(elapsed)
+                    .checked_div(duration)
+                    .unwrap_or(0)
+            }
+        };
+        if vested <= stream.minted_amount {
+            0
+        } else {
+            vested - stream.minted_amount
+        }
     }
 }
 
@@ -650,6 +976,337 @@ impl BcForgeToken {
         Ok(())
     }
 
+    /// Initializes the token with an explicit transferability flag (#1335).
+    /// When `is_transferable` is false the token is soulbound: mint and burn
+    /// work but every transfer is rejected with `TransfersDisabled`.
+    pub fn initialize_custom(
+        env: Env,
+        admin_address: Address,
+        decimal: u32,
+        name: String,
+        symbol: String,
+        is_transferable: bool,
+    ) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::initialize(env.clone(), admin_address, decimal, name, symbol)?;
+        env.storage()
+            .instance()
+            .set(&DataKey::IsTransferable, &is_transferable);
+        Ok(())
+    }
+
+    /// Returns whether peer-to-peer transfers are enabled (default true).
+    pub fn is_transferable(env: Env) -> bool {
+        Self::is_transferable_flag(&env)
+    }
+
+    /// Freezes `account` so it can neither send nor receive (#1333).
+    pub fn freeze(env: Env, caller: Address, account: Address) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env)?;
+        admin::require_compliance(&env, &caller);
+        if account == env.current_contract_address() {
+            return Err(TokenError::CannotFreezeReserve);
+        }
+        env.storage()
+            .persistent()
+            .set(&DataKey::Frozen(account.clone()), &true);
+        events::emit_account_frozen(&env, &caller, &account);
+        Ok(())
+    }
+
+    /// Unfreezes `account` (#1333).
+    pub fn unfreeze(env: Env, caller: Address, account: Address) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env)?;
+        admin::require_compliance(&env, &caller);
+        env.storage()
+            .persistent()
+            .remove(&DataKey::Frozen(account.clone()));
+        events::emit_account_unfrozen(&env, &caller, &account);
+        Ok(())
+    }
+
+    /// Returns whether `account` is frozen.
+    pub fn is_frozen(env: Env, account: Address) -> bool {
+        Self::is_frozen_internal(&env, &account)
+    }
+
+    /// Seizes `amount` tokens from `from` into `to` (#1333). Works on frozen
+    /// accounts and bypasses lockups, pause state and transfer filters, as
+    /// legally required for court-ordered seizures.
+    pub fn clawback(
+        env: Env,
+        caller: Address,
+        from: Address,
+        to: Address,
+        amount: i128,
+    ) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env)?;
+        admin::require_compliance(&env, &caller);
+        if amount <= 0 {
+            return Err(TokenError::InvalidAmount);
+        }
+        let from_balance = Self::read_balance(&env, &from);
+        if from_balance < amount {
+            return Err(TokenError::InsufficientBalance);
+        }
+        if from != to {
+            let to_balance = Self::read_balance(&env, &to);
+            Self::write_balance(&env, &from, from_balance - amount);
+            Self::write_balance(&env, &to, to_balance + amount);
+        }
+        events::emit_tokens_clawback(&env, &caller, &from, &to, amount);
+        Ok(())
+    }
+
+    /// Sets the transfer filter mode: 0 none, 1 allowlist, 2 denylist (#1334). SuperAdmin only.
+    pub fn set_filter_mode(env: Env, caller: Address, mode: u32) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env)?;
+        admin::require_super_admin(&env, &caller);
+        if mode > FILTER_DENYLIST {
+            return Err(TokenError::InvalidFilterMode);
+        }
+        env.storage().instance().set(&DataKey::FilterMode, &mode);
+        events::emit_filter_mode_set(&env, &caller, mode);
+        Ok(())
+    }
+
+    /// Returns the active filter mode.
+    pub fn get_filter_mode(env: Env) -> u32 {
+        Self::read_filter_mode(&env)
+    }
+
+    /// Returns the filter status of `account`.
+    pub fn get_filter_status(env: Env, account: Address) -> bool {
+        Self::read_filter_status(&env, &account)
+    }
+
+    /// Lists or delists one address (#1334). Compliance or SuperAdmin.
+    pub fn set_filter_status(
+        env: Env,
+        caller: Address,
+        account: Address,
+        status: bool,
+    ) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env)?;
+        Self::require_compliance_or_super_admin(&env, &caller)?;
+        Self::write_filter_status(&env, &account, status);
+        events::emit_filter_status_set(&env, &caller, &account, status);
+        Ok(())
+    }
+
+    /// Lists or delists many addresses at once (#1334).
+    pub fn batch_set_filter_status(
+        env: Env,
+        caller: Address,
+        accounts: Vec<Address>,
+        status: bool,
+    ) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env)?;
+        Self::require_compliance_or_super_admin(&env, &caller)?;
+        if accounts.is_empty() {
+            return Err(TokenError::BatchEmpty);
+        }
+        if accounts.len() > 50 {
+            return Err(TokenError::BatchTooLarge);
+        }
+        for account in accounts.iter() {
+            Self::write_filter_status(&env, &account, status);
+            events::emit_filter_status_set(&env, &caller, &account, status);
+        }
+        Ok(())
+    }
+
+    fn write_filter_status(env: &Env, account: &Address, status: bool) {
+        let key = DataKey::AddressFilter(account.clone());
+        if status {
+            env.storage().persistent().set(&key, &true);
+        } else {
+            env.storage().persistent().remove(&key);
+        }
+    }
+
+    /// Step one of the two-step ownership handoff (#1337).
+    pub fn propose_ownership(
+        env: Env,
+        caller: Address,
+        pending_admin: Address,
+    ) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env)?;
+        admin::require_super_admin(&env, &caller);
+        if admin::is_zero_address(&env, &pending_admin) {
+            return Err(TokenError::InvalidAmount);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingOwner, &pending_admin);
+        events::emit_ownership_proposed(&env, &caller, &pending_admin);
+        Ok(())
+    }
+
+    /// Step two: the nominated address accepts and becomes admin (#1337).
+    pub fn accept_ownership(env: Env, caller: Address) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env)?;
+        let pending: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingOwner)
+            .ok_or(TokenError::NoPendingOwner)?;
+        if caller != pending {
+            return Err(TokenError::NotPendingOwner);
+        }
+        caller.require_auth();
+        let old_admin = admin::get_admin(&env);
+        admin::set_admin(&env, &caller);
+        env.storage().instance().remove(&DataKey::PendingOwner);
+        events::emit_ownership_transferred(&env, &old_admin, &caller);
+        Ok(())
+    }
+
+    /// Cancels a pending ownership handoff (#1337). Current admin only.
+    pub fn cancel_ownership_transfer(env: Env, caller: Address) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env)?;
+        admin::require_admin(&env, &caller);
+        if !env.storage().instance().has(&DataKey::PendingOwner) {
+            return Err(TokenError::NoPendingOwner);
+        }
+        env.storage().instance().remove(&DataKey::PendingOwner);
+        events::emit_ownership_cancelled(&env, &caller);
+        Ok(())
+    }
+
+    /// Returns the address nominated to become admin, if any.
+    pub fn pending_owner(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::PendingOwner)
+    }
+    /// Returns storage diagnostics for the token contract.
+    pub fn get_storage_info(env: Env) -> StorageInfo {
+        Self::extend_instance_ttl_for_call(&env);
+        StorageInfo {
+            instance_ttl: Self::get_instance_ttl_value(&env),
+            instance_keys: Self::get_storage_key_counts_value(&env),
+        }
+    }
+
+    /// Returns the recorded remaining instance TTL in ledgers.
+    pub fn get_instance_ttl(env: Env) -> u32 {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::get_instance_ttl_value(&env)
+    }
+
+    /// Returns the number of populated singleton instance keys.
+    pub fn get_storage_key_counts(env: Env) -> u32 {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::get_storage_key_counts_value(&env)
+    }
+
+    /// Creates a scheduled mint stream for a recipient.
+    pub fn create_mint_stream(
+        env: Env,
+        caller: Address,
+        recipient: Address,
+        total_amount: i128,
+        start_ledger: u32,
+        end_ledger: u32,
+        cliff_ledger: u32,
+    ) -> Result<u64, TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env)?;
+        let is_super_admin =
+            bc_forge_admin::has_role(&env, bc_forge_admin::Role::SuperAdmin, &caller);
+        let is_minter = bc_forge_admin::has_role(&env, bc_forge_admin::Role::Minter, &caller);
+        if !is_super_admin && !is_minter {
+            return Err(TokenError::InvalidAmount);
+        }
+        if total_amount <= 0
+            || end_ledger <= start_ledger
+            || cliff_ledger < start_ledger
+            || cliff_ledger > end_ledger
+        {
+            return Err(TokenError::InvalidAmount);
+        }
+        let current_supply = Self::read_supply(&env);
+        let projected = current_supply
+            .checked_add(total_amount)
+            .ok_or(TokenError::InvalidAmount)?;
+        if projected > Self::read_max_supply(&env) {
+            return Err(TokenError::MaxSupplyExceeded);
+        }
+
+        let stream_id = Self::read_next_mint_stream_id(&env);
+        Self::write_next_mint_stream_id(&env, stream_id + 1);
+        let stream = MintStream {
+            recipient: recipient.clone(),
+            total_amount,
+            minted_amount: 0,
+            start_ledger,
+            end_ledger,
+            cliff_ledger,
+        };
+        Self::write_mint_stream(&env, stream_id, &stream);
+        events::emit_stream_mint_created(&env, stream_id, &recipient, total_amount);
+        Ok(stream_id)
+    }
+
+    /// Claims currently vested tokens from a mint stream.
+    pub fn claim_stream_mint(env: Env, stream_id: u64) -> Result<i128, TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env)?;
+        Self::ensure_not_paused(&env)?;
+        let mut stream = Self::read_mint_stream(&env, stream_id)?;
+        let current_ledger = env.ledger().sequence();
+        let claimable = Self::claimable_stream_amount(&stream, current_ledger);
+        if claimable <= 0 {
+            return Ok(0);
+        }
+        Self::internal_mint(
+            &env,
+            &env.current_contract_address(),
+            &stream.recipient,
+            claimable,
+        )?;
+        stream.minted_amount = stream
+            .minted_amount
+            .checked_add(claimable)
+            .ok_or(TokenError::InvalidAmount)?;
+        Self::write_mint_stream(&env, stream_id, &stream);
+        events::emit_stream_mint_claimed(&env, stream_id, &stream.recipient, claimable);
+        Ok(claimable)
+    }
+
+    /// Sets the per-minter issuance allowance. Only SuperAdmin can call this.
+    pub fn set_minter_allowance(
+        env: Env,
+        caller: Address,
+        minter: Address,
+        allowance: i128,
+    ) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env)?;
+        bc_forge_admin::require_super_admin(&env, &caller);
+        if allowance < 0 {
+            return Err(TokenError::InvalidAmount);
+        }
+        Self::write_minter_allowance(&env, &minter, allowance);
+        events::emit_minter_allowance_set(&env, &caller, &minter, allowance);
+        Ok(())
+    }
+
+    /// Returns the configured per-minter issuance allowance, or 0 if none is set.
+    pub fn get_minter_allowance(env: Env, minter: Address) -> i128 {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::panic_on_err(&env, Self::ensure_initialized(&env));
+        Self::read_minter_allowance(&env, &minter).unwrap_or(0)
+    }
+
     /// Returns the admin address.
     ///
     /// @notice Returns the address of the contract admin.
@@ -676,12 +1333,13 @@ impl BcForgeToken {
         }
         reentrancy_guard!(&env, "mint_guard", {
             Self::ensure_initialized(&env)?;
-            Self::ensure_not_paused(&env)?;
+            Self::ensure_mints_not_paused(&env)?;
             bc_forge_admin::has_role!(&env, bc_forge_admin::Role::Minter, &minter);
 
             if !crate::rate_limit::check_mint_rate_limit(&env, &minter, amount) {
                 return Err(TokenError::InvalidAmount);
             }
+            Self::consume_minter_allowance(&env, &minter, amount)?;
 
             Self::internal_mint(&env, &minter, &to, amount)
         })
@@ -690,7 +1348,7 @@ impl BcForgeToken {
     /// Mints new tokens to multiple recipients in a single call.
     ///
     /// @notice Mints tokens to each recipient in the `recipients` list. Only authorized miners can call this function.
-    /// @dev Requires the caller to have the Minter role. Rate limits are checked per recipient. The total supply is updated atomically.
+    /// @dev Requires the caller to have the Minter role. Rate limits are checked against the aggregated batch amount. The total supply is updated atomically.
     /// @param env The Soroban environment.
     /// @param minter The address of the minter calling this function.
     /// @param recipients A list of recipients with amounts to mint to each.
@@ -703,23 +1361,31 @@ impl BcForgeToken {
         Self::extend_instance_ttl_for_call(&env);
         reentrancy_guard!(&env, "batch_mint_guard", {
             Self::ensure_initialized(&env)?;
-            Self::ensure_not_paused(&env)?;
+            Self::ensure_mints_not_paused(&env)?;
 
-            // Check for any invalid amounts before requiring minter role
+            // Check for any invalid amounts and aggregate total batch amount before
+            // requiring minter role so callers cannot bypass volume-based rate limits
+            // by splitting a large issuance across many recipients.
+            let mut total_batch_amount: i128 = 0;
             for i in 0..recipients.len() {
                 let recipient = recipients.get(i).expect("recipient should exist");
                 if recipient.amount <= 0 {
                     return Err(TokenError::InvalidAmount);
                 }
+                total_batch_amount = total_batch_amount
+                    .checked_add(recipient.amount)
+                    .ok_or(TokenError::InvalidAmount)?;
             }
 
             bc_forge_admin::has_role!(&env, bc_forge_admin::Role::Minter, &minter);
 
+            if !crate::rate_limit::check_mint_rate_limit(&env, &minter, total_batch_amount) {
+                return Err(TokenError::InvalidAmount);
+            }
+            Self::consume_minter_allowance(&env, &minter, total_batch_amount)?;
+
             for i in 0..recipients.len() {
                 let recipient = recipients.get(i).expect("recipient should exist");
-                if !crate::rate_limit::check_mint_rate_limit(&env, &minter, recipient.amount) {
-                    return Err(TokenError::InvalidAmount);
-                }
                 Self::internal_mint(&env, &minter, &recipient.to, recipient.amount)?;
             }
 
@@ -743,16 +1409,17 @@ impl BcForgeToken {
         Self::extend_instance_ttl_for_call(&env);
         reentrancy_guard!(&env, "batch_transfer_guard", {
             Self::ensure_initialized(&env)?;
-            Self::ensure_not_paused(&env)?;
+            Self::ensure_transfers_not_paused(&env)?;
             from.require_auth();
 
             let mut total: i128 = 0;
             for i in 0..recipients.len() {
-                let (_, amount) = recipients.get(i).expect("recipient should exist");
+                let (_to, amount) = recipients.get(i).expect("recipient should exist");
                 if amount <= 0 {
                     return Err(TokenError::InvalidAmount);
                 }
-                total = match total.checked_add(amount) {
+                let fee = Self::calculate_transfer_fee(&env, &from, amount);
+                total = match total.checked_add(amount).and_then(|t| t.checked_add(fee)) {
                     Some(total) => total,
                     None => return Err(TokenError::InvalidAmount),
                 };
@@ -762,11 +1429,12 @@ impl BcForgeToken {
                 return Err(TokenError::InsufficientBalance);
             }
 
+            if !crate::rate_limit::check_transfer_rate_limit(&env, &from, total) {
+                return Err(TokenError::InvalidAmount);
+            }
+
             for i in 0..recipients.len() {
                 let (to, amount) = recipients.get(i).expect("recipient should exist");
-                if !crate::rate_limit::check_transfer_rate_limit(&env, &from, amount) {
-                    return Err(TokenError::InvalidAmount);
-                }
                 Self::move_balance(&env, &from, &to, amount)?;
                 events::emit_transfer(&env, &from, &to, amount);
             }
@@ -817,6 +1485,8 @@ impl BcForgeToken {
     }
 
     /// Transfers contract ownership to a new admin.
+    ///
+    /// @dev Deprecated: prefer `propose_ownership` / `accept_ownership` (#1337).
     ///
     /// @notice Transfers the admin role to `new_admin`. Only the current admin can call this function.
     /// @param env The Soroban environment.
@@ -1025,6 +1695,72 @@ impl BcForgeToken {
         bc_forge_lifecycle::set_paused(&env, false);
         events::emit_unpaused(&env, &caller);
         Ok(())
+    }
+
+    /// Emergency master pause; alias of [`Self::pause`] (halts mints and transfers).
+    pub fn pause_all(env: Env, caller: Address) -> Result<(), TokenError> {
+        Self::pause(env, caller)
+    }
+
+    /// Lifts the master pause; alias of [`Self::unpause`].
+    pub fn unpause_all(env: Env, caller: Address) -> Result<(), TokenError> {
+        Self::unpause(env, caller)
+    }
+
+    /// Halts minting (`mint`, `batch_mint`) while transfers keep working.
+    /// Requires the Pauser or SuperAdmin role.
+    pub fn pause_mints(env: Env, caller: Address) -> Result<(), TokenError> {
+        Self::set_scope_paused(
+            &env,
+            &caller,
+            DataKey::MintPaused,
+            symbol_short!("mints"),
+            true,
+        )
+    }
+
+    /// Resumes minting after `pause_mints`.
+    pub fn unpause_mints(env: Env, caller: Address) -> Result<(), TokenError> {
+        Self::set_scope_paused(
+            &env,
+            &caller,
+            DataKey::MintPaused,
+            symbol_short!("mints"),
+            false,
+        )
+    }
+
+    /// Halts transfers (`transfer`, `transfer_from`, `batch_transfer`,
+    /// `execute_from_contract`) while minting keeps working.
+    pub fn pause_transfers(env: Env, caller: Address) -> Result<(), TokenError> {
+        Self::set_scope_paused(
+            &env,
+            &caller,
+            DataKey::TransferPaused,
+            symbol_short!("transfers"),
+            true,
+        )
+    }
+
+    /// Resumes transfers after `pause_transfers`.
+    pub fn unpause_transfers(env: Env, caller: Address) -> Result<(), TokenError> {
+        Self::set_scope_paused(
+            &env,
+            &caller,
+            DataKey::TransferPaused,
+            symbol_short!("transfers"),
+            false,
+        )
+    }
+
+    /// Returns whether minting is currently halted (master pause or `pause_mints`).
+    pub fn is_mint_paused(env: Env) -> bool {
+        bc_forge_lifecycle::is_paused(&env) || Self::flag_set(&env, DataKey::MintPaused)
+    }
+
+    /// Returns whether transfers are currently halted (master pause or `pause_transfers`).
+    pub fn is_transfer_paused(env: Env) -> bool {
+        bc_forge_lifecycle::is_paused(&env) || Self::flag_set(&env, DataKey::TransferPaused)
     }
 
     /// Upgrades the contract's executable to a new WASM hash.
@@ -1359,7 +2095,7 @@ impl BcForgeToken {
         Self::extend_instance_ttl_for_call(&env);
         reentrancy_guard!(&env, "execute_from_contract_guard", {
             Self::ensure_initialized(&env)?;
-            Self::ensure_not_paused(&env)?;
+            Self::ensure_transfers_not_paused(&env)?;
 
             if operations.is_empty() {
                 return Err(TokenError::BatchEmpty);
@@ -1406,6 +2142,25 @@ impl BcForgeToken {
             events::emit_batch_execute(&env, &from, operations.len());
             Ok(())
         })
+    }
+
+    fn calculate_transfer_fee(env: &Env, from: &Address, _amount: i128) -> i128 {
+        let Ok(config) = Self::read_fee_config(env) else {
+            return 0;
+        };
+        if !config.enabled {
+            return 0;
+        }
+        if let Some(exemption) = env
+            .storage()
+            .instance()
+            .get::<_, FeeExemption>(&DataKey::FeeExemption(from.clone()))
+        {
+            if exemption.exemption_type == 0 || exemption.exemption_type == 1 {
+                return 0;
+            }
+        }
+        config.base_fee.min(config.max_fee)
     }
 }
 
@@ -1473,7 +2228,7 @@ impl TokenInterface for BcForgeToken {
             // plain `require_not_paused` panic: a non-contract panic unwinds through the
             // reentrancy guard's Drop, which performs storage writes mid-unwind and masks
             // the failure as Context(InvalidAction) for try_ callers.
-            Self::panic_on_err(&env, Self::ensure_not_paused(&env));
+            Self::panic_on_err(&env, Self::ensure_transfers_not_paused(&env));
             from.require_auth();
             if amount <= 0 {
                 soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
@@ -1499,34 +2254,36 @@ impl TokenInterface for BcForgeToken {
     /// @param amount The amount to transfer.
     fn transfer_from(env: Env, spender: Address, from: Address, to: Address, amount: i128) {
         Self::extend_instance_ttl_for_call(&env);
-        Self::panic_on_err(&env, Self::ensure_initialized(&env));
-        // #762 – tie pause state into token transfers via the lifecycle modifier.
-        // See the comment in `transfer` for why this is not `require_not_paused`.
-        Self::panic_on_err(&env, Self::ensure_not_paused(&env));
-        spender.require_auth();
-        if amount <= 0 {
-            soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
-        }
+        reentrancy_guard!(&env, "transfer_from_guard", {
+            Self::panic_on_err(&env, Self::ensure_initialized(&env));
+            // #762 – tie pause state into token transfers via the lifecycle modifier.
+            // See the comment in `transfer` for why this is not `require_not_paused`.
+            Self::panic_on_err(&env, Self::ensure_transfers_not_paused(&env));
+            spender.require_auth();
+            if amount <= 0 {
+                soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
+            }
 
-        if !crate::rate_limit::check_transfer_from_rate_limit(&env, &spender, amount) {
-            soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
-        }
+            if !crate::rate_limit::check_transfer_from_rate_limit(&env, &spender, amount) {
+                soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
+            }
 
-        let allowance = Self::allowance_amount(&env, &from, &spender);
-        if allowance < amount {
-            soroban_sdk::panic_with_error!(&env, TokenError::InsufficientAllowance);
-        }
+            let allowance = Self::allowance_amount(&env, &from, &spender);
+            if allowance < amount {
+                soroban_sdk::panic_with_error!(&env, TokenError::InsufficientAllowance);
+            }
 
-        let allowance_data = Self::read_allowance_data(&env, &from, &spender);
-        Self::panic_on_err(&env, Self::move_balance(&env, &from, &to, amount));
-        Self::write_allowance(
-            &env,
-            &from,
-            &spender,
-            allowance - amount,
-            allowance_data.expiration_ledger,
-        );
-        events::emit_transfer_from(&env, &spender, &from, &to, amount, allowance - amount);
+            let allowance_data = Self::read_allowance_data(&env, &from, &spender);
+            Self::panic_on_err(&env, Self::move_balance(&env, &from, &to, amount));
+            Self::write_allowance(
+                &env,
+                &from,
+                &spender,
+                allowance - amount,
+                allowance_data.expiration_ledger,
+            );
+            events::emit_transfer_from(&env, &spender, &from, &to, amount, allowance - amount);
+        });
     }
 
     /// Burns tokens from the caller's own balance.
@@ -1538,28 +2295,30 @@ impl TokenInterface for BcForgeToken {
     /// @param amount The amount to burn.
     fn burn(env: Env, from: Address, amount: i128) {
         Self::extend_instance_ttl_for_call(&env);
-        Self::panic_on_err(&env, Self::ensure_initialized(&env));
-        Self::panic_on_err(&env, Self::ensure_not_paused(&env));
-        from.require_auth();
-        if amount <= 0 {
-            soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
-        }
+        reentrancy_guard!(&env, "burn_guard", {
+            Self::panic_on_err(&env, Self::ensure_initialized(&env));
+            Self::panic_on_err(&env, Self::ensure_not_paused(&env));
+            from.require_auth();
+            if amount <= 0 {
+                soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
+            }
 
-        // Check rate limits for burn operation
-        if !crate::rate_limit::check_burn_rate_limit(&env, &from, amount) {
-            soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
-        }
+            // Check rate limits for burn operation
+            if !crate::rate_limit::check_burn_rate_limit(&env, &from, amount) {
+                soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
+            }
 
-        let balance = Self::read_balance(&env, &from);
-        if Self::get_spendable_balance(&env, &from) < amount {
-            soroban_sdk::panic_with_error!(&env, TokenError::InsufficientBalance);
-        }
+            let balance = Self::read_balance(&env, &from);
+            if Self::get_spendable_balance(&env, &from) < amount {
+                soroban_sdk::panic_with_error!(&env, TokenError::InsufficientBalance);
+            }
 
-        let new_balance = balance - amount;
-        let new_supply = Self::read_supply(&env) - amount;
-        Self::write_balance(&env, &from, new_balance);
-        Self::write_supply(&env, new_supply);
-        events::emit_burn(&env, &from, amount, new_balance, new_supply);
+            let new_balance = balance - amount;
+            let new_supply = Self::read_supply(&env) - amount;
+            Self::write_balance(&env, &from, new_balance);
+            Self::write_supply(&env, new_supply);
+            events::emit_burn(&env, &from, amount, new_balance, new_supply);
+        });
     }
 
     /// Burns tokens from another address's balance using the allowance mechanism.
@@ -1572,40 +2331,42 @@ impl TokenInterface for BcForgeToken {
     /// @param amount The amount to burn.
     fn burn_from(env: Env, spender: Address, from: Address, amount: i128) {
         Self::extend_instance_ttl_for_call(&env);
-        Self::panic_on_err(&env, Self::ensure_initialized(&env));
-        Self::panic_on_err(&env, Self::ensure_not_paused(&env));
-        spender.require_auth();
-        if amount <= 0 {
-            soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
-        }
+        reentrancy_guard!(&env, "burn_from_guard", {
+            Self::panic_on_err(&env, Self::ensure_initialized(&env));
+            Self::panic_on_err(&env, Self::ensure_not_paused(&env));
+            spender.require_auth();
+            if amount <= 0 {
+                soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
+            }
 
-        if !crate::rate_limit::check_burn_from_rate_limit(&env, &spender, amount) {
-            soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
-        }
+            if !crate::rate_limit::check_burn_from_rate_limit(&env, &spender, amount) {
+                soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
+            }
 
-        let allowance = Self::allowance_amount(&env, &from, &spender);
-        if allowance < amount {
-            soroban_sdk::panic_with_error!(&env, TokenError::InsufficientAllowance);
-        }
+            let allowance = Self::allowance_amount(&env, &from, &spender);
+            if allowance < amount {
+                soroban_sdk::panic_with_error!(&env, TokenError::InsufficientAllowance);
+            }
 
-        let allowance_data = Self::read_allowance_data(&env, &from, &spender);
-        let balance = Self::read_balance(&env, &from);
-        if Self::get_spendable_balance(&env, &from) < amount {
-            soroban_sdk::panic_with_error!(&env, TokenError::InsufficientBalance);
-        }
+            let allowance_data = Self::read_allowance_data(&env, &from, &spender);
+            let balance = Self::read_balance(&env, &from);
+            if Self::get_spendable_balance(&env, &from) < amount {
+                soroban_sdk::panic_with_error!(&env, TokenError::InsufficientBalance);
+            }
 
-        let new_balance = balance - amount;
-        let new_supply = Self::read_supply(&env) - amount;
-        Self::write_allowance(
-            &env,
-            &from,
-            &spender,
-            allowance - amount,
-            allowance_data.expiration_ledger,
-        );
-        Self::write_balance(&env, &from, new_balance);
-        Self::write_supply(&env, new_supply);
-        events::emit_burn(&env, &from, amount, new_balance, new_supply);
+            let new_balance = balance - amount;
+            let new_supply = Self::read_supply(&env) - amount;
+            Self::write_allowance(
+                &env,
+                &from,
+                &spender,
+                allowance - amount,
+                allowance_data.expiration_ledger,
+            );
+            Self::write_balance(&env, &from, new_balance);
+            Self::write_supply(&env, new_supply);
+            events::emit_burn(&env, &from, amount, new_balance, new_supply);
+        });
     }
 
     /// Returns the number of decimal places for the token.
@@ -1742,6 +2503,9 @@ impl BcForgeToken {
     ) -> Result<(), TokenError> {
         Self::ensure_initialized(&env)?;
         admin::require_admin(&env, &caller);
+        if Self::flag_set(&env, DataKey::MetadataLocked) {
+            return Err(TokenError::MetadataImmutable);
+        }
         let stored_decimals: u32 = env
             .storage()
             .instance()
@@ -1777,18 +2541,37 @@ impl BcForgeToken {
     ) -> Result<(), TokenError> {
         Self::ensure_initialized(&env)?;
         admin::require_admin(&env, &caller);
+        if Self::flag_set(&env, DataKey::MetadataLocked) {
+            return Err(TokenError::MetadataImmutable);
+        }
         env.storage().instance().set(&DataKey::Name, &name);
         env.storage().instance().set(&DataKey::Symbol, &symbol);
-        Self::extend_instance_ttl_for_call(&env);
+        ttl::extend_instance_ttl(&env);
         events::emit_metadata_updated(&env, &caller, &name, &symbol);
         Ok(())
     }
 
-    /// Returns instance TTL and singleton storage key counts. No authorization.
-    pub fn get_storage_info(env: Env) -> StorageInfo {
-        StorageInfo {
-            instance_ttl: Self::get_instance_ttl_internal(&env),
-            instance_keys: Self::get_storage_key_counts_internal(&env),
+    /// Permanently freezes name and symbol (irreversible).
+    ///
+    /// @notice Requires `SuperAdmin`. After this call `set_metadata` and
+    ///         `update_metadata` fail with `TokenError::MetadataImmutable`.
+    ///         Calling it again is a no-op. Emits `meta_lck`.
+    pub fn lock_metadata(env: Env, caller: Address) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env)?;
+        admin::require_super_admin(&env, &caller);
+        if Self::flag_set(&env, DataKey::MetadataLocked) {
+            return Ok(());
         }
+        env.storage()
+            .instance()
+            .set(&DataKey::MetadataLocked, &true);
+        events::emit_metadata_locked(&env, &caller);
+        Ok(())
+    }
+
+    /// Returns whether name and symbol have been permanently locked.
+    pub fn is_metadata_locked(env: Env) -> bool {
+        Self::flag_set(&env, DataKey::MetadataLocked)
     }
 }
