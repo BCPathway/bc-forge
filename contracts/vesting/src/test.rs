@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 use bc_forge_token::{BcForgeToken, BcForgeTokenClient};
-use soroban_sdk::testutils::{Address as _, Ledger as _};
-use soroban_sdk::{Address, Env, String};
+use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
+use soroban_sdk::{symbol_short, vec, Address, Env, Error, IntoVal, String, Symbol, Vec};
 
-use crate::{VestingContract, VestingContractClient, VestingError};
+use crate::{VestingContract, VestingContractClient, VestingError, VestingScheduleInput};
 
 fn setup(
     env: &Env,
@@ -59,6 +59,237 @@ fn test_create_vesting_mints_into_contract_and_emits_events() {
     assert_eq!(token.balance(&vesting_id), 1_000);
     assert_eq!(info.len(), 1);
     assert_eq!(info.get(0).unwrap().claimable_amount, 0);
+}
+
+fn batch_input(beneficiary: &Address, total_amount: i128) -> VestingScheduleInput {
+    VestingScheduleInput {
+        beneficiary: beneficiary.clone(),
+        total_amount,
+        cliff_ledgers: 5,
+        duration_ledgers: 20,
+        revocable: true,
+    }
+}
+
+#[test]
+fn test_create_vesting_batch_funds_and_indexes_schedules_in_order() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_sequence_number(10);
+    let (token, vesting, admin, beneficiary, vesting_id) = setup(&env);
+    let other = Address::generate(&env);
+    let first = vesting.create_vesting(&beneficiary, &50, &5, &5, &false);
+    let inputs = vec![
+        &env,
+        batch_input(&beneficiary, 100),
+        batch_input(&other, 200),
+        batch_input(&beneficiary, 300),
+        batch_input(&other, 400),
+        VestingScheduleInput {
+            revocable: false,
+            ..batch_input(&beneficiary, 500)
+        },
+    ];
+
+    let ids = vesting.create_vesting_batch(&admin, &inputs);
+    let events = env.events().all();
+    assert_eq!(
+        ids,
+        vec![&env, first + 1, first + 2, first + 3, first + 4, first + 5]
+    );
+    assert_eq!(token.balance(&vesting_id), 1550);
+    for (id, input) in ids.iter().zip(inputs.iter()) {
+        let schedule = vesting.get_schedule(&id);
+        assert_eq!(schedule.beneficiary, input.beneficiary);
+        assert_eq!(schedule.total_amount, input.total_amount);
+        assert_eq!((schedule.cliff_ledger, schedule.end_ledger), (15, 30));
+        assert_eq!(schedule.released_amount, 0);
+        assert_eq!(schedule.revocable, input.revocable);
+        assert!(events.contains(&(
+            vesting_id.clone(),
+            (symbol_short!("v_create"),).into_val(&env),
+            (
+                id,
+                input.beneficiary,
+                input.total_amount,
+                15u32,
+                30u32,
+                input.revocable
+            )
+                .into_val(&env),
+        )));
+    }
+    let info = vesting.get_vesting_info(&beneficiary);
+    assert_eq!(info.len(), 4);
+    assert_eq!(info.get(2).unwrap().schedule_id, first + 3);
+    assert_eq!(info.get(2).unwrap().start_ledger, 10);
+    assert_eq!(vesting.get_vesting_info(&other).len(), 2);
+}
+
+#[test]
+fn test_create_vesting_batch_bounds() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (token, vesting, admin, beneficiary, vesting_id) = setup(&env);
+    let mut inputs = Vec::new(&env);
+    assert_eq!(
+        vesting.try_create_vesting_batch(&admin, &inputs),
+        Err(Ok(VestingError::BatchEmpty))
+    );
+    for _ in 0..50 {
+        inputs.push_back(batch_input(&Address::generate(&env), 1));
+    }
+    let ids = vesting.create_vesting_batch(&admin, &inputs);
+    assert_eq!(
+        (ids.len(), ids.first(), ids.last()),
+        (50, Some(0), Some(49))
+    );
+
+    inputs.push_back(batch_input(&beneficiary, 1));
+    assert_eq!(
+        vesting.try_create_vesting_batch(&admin, &inputs),
+        Err(Ok(VestingError::BatchTooLarge))
+    );
+    assert_eq!(token.balance(&vesting_id), 50);
+    assert_eq!(
+        vesting.try_get_schedule(&50),
+        Err(Ok(VestingError::ScheduleNotFound))
+    );
+}
+
+#[test]
+fn test_create_vesting_batch_rolls_back_invalid_later_entries() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_sequence_number(10);
+    let (token, vesting, admin, beneficiary, vesting_id) = setup(&env);
+    let valid = batch_input(&beneficiary, 100);
+
+    for (invalid, error) in [
+        (batch_input(&beneficiary, 0), VestingError::InvalidAmount),
+        (
+            batch_input(&beneficiary, i128::MAX),
+            VestingError::InvalidAmount,
+        ),
+        (
+            VestingScheduleInput {
+                duration_ledgers: 5,
+                ..valid.clone()
+            },
+            VestingError::CliffAfterEnd,
+        ),
+        (
+            VestingScheduleInput {
+                duration_ledgers: u32::MAX,
+                ..valid.clone()
+            },
+            VestingError::InvalidDuration,
+        ),
+    ] {
+        assert_eq!(
+            vesting.try_create_vesting_batch(&admin, &vec![&env, valid.clone(), invalid]),
+            Err(Ok(error))
+        );
+        assert_eq!(
+            vesting.try_get_schedule(&0),
+            Err(Ok(VestingError::ScheduleNotFound))
+        );
+        assert!(vesting.get_vesting_info(&beneficiary).is_empty());
+        assert_eq!(token.balance(&vesting_id), 0);
+    }
+    assert_eq!(
+        vesting.create_vesting_batch(&admin, &vec![&env, valid]),
+        vec![&env, 0]
+    );
+}
+
+#[test]
+fn test_create_vesting_batch_requires_admin_role_and_auth() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_, vesting, admin, beneficiary, vesting_id) = setup(&env);
+    let inputs = vec![&env, batch_input(&beneficiary, 100)];
+    let unauthorized =
+        Error::from_contract_error(bc_forge_admin::AdminError::UnauthorizedRole as u32);
+    assert_eq!(
+        env.try_invoke_contract::<Vec<u64>, Error>(
+            &vesting_id,
+            &Symbol::new(&env, "create_vesting_batch"),
+            (&beneficiary, inputs.clone()).into_val(&env),
+        ),
+        Err(Ok(unauthorized))
+    );
+
+    env.mock_auths(&[]);
+    assert!(vesting.try_create_vesting_batch(&admin, &inputs).is_err());
+    assert_eq!(
+        vesting.try_get_schedule(&0),
+        Err(Ok(VestingError::ScheduleNotFound))
+    );
+}
+
+#[test]
+fn test_pause_blocks_both_claim_paths_until_authorized_unpause() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_sequence_number(10);
+    let (token, vesting, admin, beneficiary, vesting_id) = setup(&env);
+    let pauser = Address::generate(&env);
+    let delegate = Address::generate(&env);
+    let second_beneficiary = Address::generate(&env);
+    env.as_contract(&vesting_id, || {
+        bc_forge_admin::grant_role(&env, &admin, bc_forge_admin::Role::Pauser, &pauser);
+    });
+    vesting.authorize_claimer(&second_beneficiary, &delegate, &true);
+    let direct = vesting.create_vesting(&beneficiary, &100, &5, &20, &false);
+    let delegated = vesting.create_vesting(&second_beneficiary, &200, &5, &20, &false);
+    env.ledger().set_sequence_number(30);
+
+    assert!(!vesting.is_paused());
+    let unauthorized =
+        Error::from_contract_error(bc_forge_admin::AdminError::UnauthorizedRole as u32);
+    assert_eq!(
+        env.try_invoke_contract::<(), Error>(
+            &vesting_id,
+            &symbol_short!("pause"),
+            (&delegate,).into_val(&env),
+        ),
+        Err(Ok(unauthorized))
+    );
+    env.mock_auths(&[]);
+    assert!(vesting.try_pause(&pauser).is_err());
+    env.mock_all_auths();
+    vesting.pause(&pauser);
+    assert!(vesting.is_paused());
+    assert_eq!(
+        env.try_invoke_contract::<(), Error>(
+            &vesting_id,
+            &symbol_short!("unpause"),
+            (&delegate,).into_val(&env),
+        ),
+        Err(Ok(unauthorized))
+    );
+    assert_eq!(
+        vesting.try_release(&beneficiary),
+        Err(Ok(VestingError::ContractPaused))
+    );
+    assert_eq!(
+        vesting.try_claim_on_behalf_of(&delegate, &second_beneficiary),
+        Err(Ok(VestingError::ContractPaused))
+    );
+    assert_eq!(token.balance(&vesting_id), 300);
+    assert_eq!(vesting.get_schedule(&direct).released_amount, 0);
+    assert_eq!(vesting.get_schedule(&delegated).released_amount, 0);
+
+    vesting.unpause(&pauser);
+    assert!(!vesting.is_paused());
+    assert_eq!(vesting.release(&beneficiary), 100);
+    assert_eq!(
+        vesting.claim_on_behalf_of(&delegate, &second_beneficiary),
+        200
+    );
+    assert_eq!(token.balance(&beneficiary), 100);
+    assert_eq!(token.balance(&second_beneficiary), 200);
 }
 
 #[test]
