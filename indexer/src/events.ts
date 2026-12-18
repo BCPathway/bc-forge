@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { getPrismaClient } from "./lib/prisma";
 import { logger } from "./lib/logger";
@@ -24,6 +25,12 @@ type IndexerEventListener = (event: IndexerEvent) => void;
 type WebhookTarget = {
   id: string;
   url: string;
+};
+
+type SignedWebhookPayload = {
+  body: string;
+  timestamp: string;
+  signature: string;
 };
 
 type FetchLike = (
@@ -57,7 +64,8 @@ export function subscribeIndexerEvents(
  */
 async function deliverWebhook(
   target: WebhookTarget,
-  event: IndexerEvent,
+  eventType: IndexerEventType,
+  { body, timestamp, signature }: SignedWebhookPayload,
 ): Promise<void> {
   let lastError: unknown;
 
@@ -65,8 +73,12 @@ async function deliverWebhook(
     try {
       const response = await webhookFetch(target.url, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(event),
+        headers: {
+          "content-type": "application/json",
+          "x-indexer-timestamp": timestamp,
+          "x-indexer-signature": signature,
+        },
+        body,
         signal: AbortSignal.timeout(10_000),
       });
 
@@ -77,7 +89,7 @@ async function deliverWebhook(
       if (attempt > 1) {
         logger.info("webhook delivery recovered after retry", {
           webhookId: target.id,
-          eventType: event.type,
+          eventType,
         });
       }
       return;
@@ -85,7 +97,7 @@ async function deliverWebhook(
       lastError = error;
       logger.warn("webhook delivery attempt failed", {
         webhookId: target.id,
-        eventType: event.type,
+        eventType,
         attempt,
         error,
       });
@@ -94,7 +106,7 @@ async function deliverWebhook(
 
   logger.error("webhook delivery failed after retry", {
     webhookId: target.id,
-    eventType: event.type,
+    eventType,
     error: lastError,
   });
 }
@@ -111,9 +123,22 @@ export async function deliverIndexerEventToWebhooks(
   const targets = (await getPrismaClient().webhook.findMany({
     select: { id: true, url: true },
   })) as WebhookTarget[];
+  if (targets.length === 0) return;
+
+  const secret = process.env.INDEXER_WEBHOOK_SECRET;
+  if (!secret?.trim()) {
+    throw new Error("INDEXER_WEBHOOK_SECRET is required to deliver webhooks");
+  }
+
+  const body = JSON.stringify(event);
+  const timestamp = Date.now().toString();
+  const digest = createHmac("sha256", secret)
+    .update(`${timestamp}.${body}`, "utf8")
+    .digest("hex");
+  const payload = { body, timestamp, signature: `sha256=${digest}` };
 
   await Promise.allSettled(
-    targets.map((target) => deliverWebhook(target, event)),
+    targets.map((target) => deliverWebhook(target, event.type, payload)),
   );
 }
 
