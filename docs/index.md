@@ -20,6 +20,9 @@ features:
     details: Generated from the TSDoc in sdk/src with TypeDoc at build time.
   - title: Contract reference
     details: Generated from the Rust doc comments with cargo doc at build time.
+  - title: Protocol security model
+    details: Contract trust boundaries, storage expiry, reentrancy, and upgrade governance.
+    link: /SECURITY_MODEL
 ---
 
 ## Building these docs locally
