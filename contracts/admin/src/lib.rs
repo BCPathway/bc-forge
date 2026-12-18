@@ -339,6 +339,8 @@ pub enum AdminError {
     ThresholdExceedsPoolSize = 32,
     /// The supplied WASM hash does not match the hash bound to the proposal (#1310).
     WasmHashMismatch = 33,
+    /// The caller has no recorded vote to revoke on this proposal.
+    VoteNotFound = 36,
 }
 
 /// Storage keys for the access-control layer.
@@ -719,6 +721,10 @@ mod tests {
             proposal_id: u64,
         ) -> Result<(), AdminError> {
             super::approve_upgrade(&env, voter, proposal_id)
+        }
+
+        pub fn revoke_vote(env: Env, voter: Address, proposal_id: u64) -> Result<(), AdminError> {
+            super::revoke_vote(&env, voter, proposal_id)
         }
 
         pub fn cancel_proposal(
@@ -3835,6 +3841,49 @@ mod tests {
         let env = Env::default();
         let proposal = upgrade_proposal_fixture(&env);
         assert_eq!(proposal.timelock_expires_at, None);
+    }
+
+    #[test]
+    fn revoking_upgrade_vote_restarts_timelock_only_after_new_quorum() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register(AdminContract, ());
+        let client = AdminContractClient::new(&env, &contract_id);
+        let first = Address::generate(&env);
+        let second = Address::generate(&env);
+        client.set_admin(&first);
+        client.set_admin_pool(&vec![&env, first.clone(), second.clone()], &2);
+        let mut proposal = upgrade_proposal_fixture(&env);
+        let started_at = env.ledger().timestamp();
+        proposal.votes = Map::new(&env);
+        proposal.expires_at = started_at + 100;
+        proposal.quorum = 2;
+        seed_upgrade_proposal(&env, &contract_id, 1, &proposal);
+        client.approve_upgrade(&first, &1);
+        client.approve_upgrade(&second, &1);
+        let first_unlock = env.ledger().timestamp() + TIMELOCK_DELAY_SECS;
+        assert_eq!(
+            read_upgrade_proposal(&env, &contract_id, 1).timelock_expires_at,
+            Some(first_unlock)
+        );
+
+        client.revoke_vote(&first, &1);
+        assert_eq!(env.auths()[0].0, first);
+        let pending = read_upgrade_proposal(&env, &contract_id, 1);
+        assert_eq!(pending.status, ProposalStatus::Pending);
+        assert_eq!(pending.timelock_expires_at, None);
+        assert_eq!(pending.votes.get(first.clone()), None);
+        assert_eq!(pending.votes.get(second), Some(1));
+        assert_eq!(
+            client.try_revoke_vote(&first, &1),
+            Err(Ok(AdminError::VoteNotFound))
+        );
+
+        env.ledger().set_timestamp(started_at + 1);
+        client.approve_upgrade(&first, &1);
+        let restored = read_upgrade_proposal(&env, &contract_id, 1);
+        assert_eq!(restored.status, ProposalStatus::Approved);
+        assert_eq!(restored.timelock_expires_at, Some(first_unlock + 1));
     }
 
     #[test]

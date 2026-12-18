@@ -3,6 +3,7 @@ use crate::reentrancy_guard::ReentrancyGuardState;
 use crate::{
     AllowanceData, BatchOp, BcForgeToken, BcForgeTokenClient, DataKey, Recipient, TokenError,
 };
+use bc_forge_admin as admin;
 use soroban_sdk::testutils::Address as _;
 use soroban_sdk::testutils::Events as _;
 use soroban_sdk::testutils::Ledger as _;
@@ -31,6 +32,48 @@ fn setup(env: &Env) -> (BcForgeTokenClient<'_>, Address) {
     let (client, _) = setup_contract(env);
     let admin = init_default(env, &client);
     (client, admin)
+}
+
+#[test]
+fn legacy_upgrade_vote_can_be_withdrawn_without_affecting_other_approvals() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, first) = setup(&env);
+    let second = Address::generate(&env);
+    let third = Address::generate(&env);
+    client.set_admin_pool(
+        &vec![&env, first.clone(), second.clone(), third.clone()],
+        &2,
+    );
+    let proposal_id = client.create_proposal(&first, &String::from_str(&env, "Upgrade"));
+    client.approve_proposal(&second, &proposal_id);
+    client.approve_proposal(&third, &proposal_id);
+    let unlock_time = || {
+        env.as_contract(&client.address, || {
+            admin::get_proposal_unlock_time(&env, proposal_id)
+        })
+    };
+    let initial_unlock = unlock_time().unwrap();
+
+    client.revoke_vote(&third, &proposal_id);
+    assert!(client.is_proposal_ready(&proposal_id));
+    assert_eq!(unlock_time(), Some(initial_unlock));
+
+    client.revoke_vote(&second, &proposal_id);
+    assert!(!client.is_proposal_ready(&proposal_id));
+    assert_eq!(unlock_time(), None);
+    assert_eq!(
+        client.get_proposal(&proposal_id).unwrap().approvals,
+        vec![&env, first]
+    );
+    assert_eq!(
+        client.try_revoke_vote(&second, &proposal_id),
+        Err(Ok(admin::AdminError::VoteNotFound))
+    );
+
+    env.ledger().set_timestamp(env.ledger().timestamp() + 1);
+    client.approve_proposal(&second, &proposal_id);
+    assert_eq!(unlock_time(), Some(initial_unlock + 1));
 }
 
 /// Forces a `reentrancy_guard!` slot into the `Entered` state, simulating a
