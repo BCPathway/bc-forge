@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 use crate::reentrancy_guard::ReentrancyGuardState;
 use crate::{
-    AllowanceData, BatchOp, BcForgeToken, BcForgeTokenClient, DataKey, Recipient, TokenError,
+    AllowanceData, ApprovalEntry, BatchOp, BcForgeToken, BcForgeTokenClient, DataKey, Recipient,
+    TokenError,
 };
 use soroban_sdk::testutils::Address as _;
 use soroban_sdk::testutils::Events as _;
@@ -31,6 +32,82 @@ fn setup(env: &Env) -> (BcForgeTokenClient<'_>, Address) {
     let (client, _) = setup_contract(env);
     let admin = init_default(env, &client);
     (client, admin)
+}
+
+#[test]
+fn batch_approval_keeps_individual_allowance_expiry_and_sep41_compatibility() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, owner) = setup(&env);
+    let first = Address::generate(&env);
+    let second = Address::generate(&env);
+    client.approve_batch(
+        &owner,
+        &vec![
+            &env,
+            ApprovalEntry {
+                spender: first.clone(),
+                amount: 25,
+                live_until_ledger: 100,
+            },
+            ApprovalEntry {
+                spender: second.clone(),
+                amount: 40,
+                live_until_ledger: 0,
+            },
+        ],
+    );
+    let auths = env.auths();
+    assert_eq!(auths.len(), 1);
+    assert_eq!(auths[0].0, owner);
+    assert_eq!(client.allowance(&owner, &first), 25);
+    assert_eq!(client.allowance(&owner, &second), 40);
+    env.ledger().with_mut(|info| info.sequence_number = 101);
+    assert_eq!(client.allowance(&owner, &first), 0);
+    assert_eq!(client.allowance(&owner, &second), 40);
+    client.approve(&owner, &second, &7, &0);
+    assert_eq!(client.allowance(&owner, &second), 7);
+}
+
+#[test]
+fn invalid_batch_approval_leaves_all_allowances_unchanged() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, owner) = setup(&env);
+    let first = Address::generate(&env);
+    let second = Address::generate(&env);
+    client.approve(&owner, &first, &5, &0);
+    let entries = vec![
+        &env,
+        ApprovalEntry {
+            spender: first.clone(),
+            amount: 25,
+            live_until_ledger: 0,
+        },
+        ApprovalEntry {
+            spender: second.clone(),
+            amount: -1,
+            live_until_ledger: 0,
+        },
+    ];
+    assert_eq!(
+        client.try_approve_batch(&owner, &entries),
+        Err(Ok(TokenError::InvalidAmount))
+    );
+    assert_eq!(client.allowance(&owner, &first), 5);
+    assert_eq!(client.allowance(&owner, &second), 0);
+    assert_eq!(
+        client.try_approve_batch(&owner, &vec![&env]),
+        Err(Ok(TokenError::BatchEmpty))
+    );
+    let mut oversized = vec![&env];
+    for _ in 0..9 {
+        oversized.push_back(entries.get(0).unwrap());
+    }
+    assert_eq!(
+        client.try_approve_batch(&owner, &oversized),
+        Err(Ok(TokenError::BatchTooLarge))
+    );
 }
 
 /// Forces a `reentrancy_guard!` slot into the `Entered` state, simulating a

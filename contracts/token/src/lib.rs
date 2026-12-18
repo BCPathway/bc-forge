@@ -58,6 +58,18 @@ pub enum BatchOp {
     Transfer(Address, i128),
 }
 
+/// One SEP-41 allowance in an approval batch.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[contracttype]
+pub struct ApprovalEntry {
+    /// Address allowed to spend on behalf of the owner.
+    pub spender: Address,
+    /// New allowance in token base units.
+    pub amount: i128,
+    /// Last ledger at which the allowance is valid (0 means no expiry).
+    pub live_until_ledger: u32,
+}
+
 #[derive(Clone)]
 #[contracttype]
 pub enum DataKey {
@@ -508,6 +520,21 @@ impl BcForgeToken {
             expiration_ledger: exp,
         };
         Self::persist_allowance_data(env, from, spender, &data);
+    }
+
+    fn set_approval(
+        env: &Env,
+        from: &Address,
+        spender: &Address,
+        amount: i128,
+        exp: u32,
+    ) -> Result<(), TokenError> {
+        if amount < 0 {
+            return Err(TokenError::InvalidAmount);
+        }
+        Self::write_allowance(env, from, spender, amount, exp);
+        events::emit_approve(env, from, spender, amount, exp);
+        Ok(())
     }
 
     fn move_balance(
@@ -2059,6 +2086,36 @@ impl BcForgeToken {
         Self::read_nonce(&env, &address)
     }
 
+    /// Sets up to eight allowances atomically, authorized by the token owner.
+    /// Each entry has the same amount, expiry, and event semantics as SEP-41 `approve`.
+    pub fn approve_batch(
+        env: Env,
+        from: Address,
+        approvals: Vec<ApprovalEntry>,
+    ) -> Result<(), TokenError> {
+        Self::extend_instance_ttl_for_call(&env);
+        reentrancy_guard!(&env, "approve_guard", {
+            Self::ensure_initialized(&env)?;
+            if approvals.is_empty() {
+                return Err(TokenError::BatchEmpty);
+            }
+            if approvals.len() > 8 {
+                return Err(TokenError::BatchTooLarge);
+            }
+            from.require_auth();
+            for entry in approvals.iter() {
+                Self::set_approval(
+                    &env,
+                    &from,
+                    &entry.spender,
+                    entry.amount,
+                    entry.live_until_ledger,
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     /// Executes a batch of authorized operations (approve and transfer) on behalf of `from`.
     ///
     /// @notice Executes a bounded list of inner operations (approve and transfer only) in a single authorized invocation.
@@ -2120,11 +2177,7 @@ impl BcForgeToken {
                 let op = operations.get(i).expect("operation should exist");
                 match op {
                     BatchOp::Approve(spender, amount, expiration_ledger) => {
-                        if amount < 0 {
-                            return Err(TokenError::InvalidAmount);
-                        }
-                        Self::write_allowance(&env, &from, &spender, amount, expiration_ledger);
-                        events::emit_approve(&env, &from, &spender, amount, expiration_ledger);
+                        Self::set_approval(&env, &from, &spender, amount, expiration_ledger)?;
                     }
                     BatchOp::Transfer(to, amount) => {
                         if amount <= 0 {
@@ -2190,11 +2243,7 @@ impl TokenInterface for BcForgeToken {
         reentrancy_guard!(&env, "approve_guard", {
             Self::panic_on_err(&env, Self::ensure_initialized(&env));
             from.require_auth();
-            if amount < 0 {
-                soroban_sdk::panic_with_error!(&env, TokenError::InvalidAmount);
-            }
-            Self::write_allowance(&env, &from, &spender, amount, exp);
-            events::emit_approve(&env, &from, &spender, amount, exp);
+            Self::panic_on_err(&env, Self::set_approval(&env, &from, &spender, amount, exp));
         });
     }
 
