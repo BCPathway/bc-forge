@@ -15,7 +15,7 @@ export default {
   cleanUrls: false,
   // The contract reference is static rustdoc HTML generated at build time, so
   // links into it cannot be resolved by the Markdown dead-link checker.
-  ignoreDeadLinks: true,
+  ignoreDeadLinks: [/^\/api\/contracts\//],
   themeConfig: {
     nav: [
       { text: 'Home', link: '/' },

@@ -525,3 +525,55 @@ jobs:
         with:
           name: docs-site
           path: docs/.vitepress/dist
+
+
+  # ─── Examples build (#1588) ────────────────────────────────────────────────
+  examples:
+    name: Examples Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Build SDK and React
+        run: |
+          npm run build -w @bc-forge/sdk
+          npm run build -w @bc-forge/react
+
+      - name: Build example apps
+        run: |
+          for dir in examples/*; do
+            if [ -f "$dir/package.json" ]; then
+              echo "Building $dir"
+              (cd "$dir" && npm ci && npm run build)
+            fi
+          done
+
+  # ─── Script unit tests (#1587) ─────────────────────────────────────────────
+  script-tests:
+    name: Script Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Run script unit tests
+        run: |
+          python3 -m unittest scripts/test_check_event_parity.py
+          python3 -m unittest scripts/test_check_wasm_size.py
+          python3 -m unittest scripts/test_check_crate_cycles.py
+          python3 -m unittest scripts/test_check_doc_links.py
