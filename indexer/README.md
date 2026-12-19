@@ -42,6 +42,12 @@ curl http://localhost:3000/health
 curl -H "Authorization: Bearer $INDEXER_API_TOKEN" http://localhost:3000/api/v1/stats
 ```
 
+For account history, download `/api/v1/transfers/export.csv?address=G...`.
+It streams incoming and outgoing transfers in newest-first order and accepts
+the optional `from_ledger` filter. Amounts are exact integer base units, not
+decimal display values; `indexed_at` is the recorded indexing time in UTC.
+Import the amount column as text in spreadsheets to avoid losing precision.
+
 ### How migrations run in the container
 
 On startup the `indexer` container runs:

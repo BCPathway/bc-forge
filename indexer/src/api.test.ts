@@ -219,6 +219,65 @@ function authHeaders(): Record<string, string> {
   return { authorization: `Bearer ${API_TOKEN}` };
 }
 
+test("streams filtered transfer CSV across batches without rounding amounts", async () => {
+  const rows = makeRows(102, "transfer", true).map((row, i) => ({
+    ...row,
+    from: i % 2 === 0 ? "GACCOUNT" : "GOTHER",
+    to: i % 2 === 0 ? "GOTHER" : "GACCOUNT",
+    ledger: i,
+    amount: "170141183460469231731687303715884105727",
+    txHash: `tx-${i}`,
+  }));
+  useMockLists({
+    transfers: [
+      ...rows,
+      { ...rows[101], id: "unrelated", from: "GOTHER", to: "GOTHER" },
+    ],
+  });
+
+  await withServer(async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}/api/v1/transfers/export.csv?address=GACCOUNT&from_ledger=1`,
+      { headers: authHeaders() },
+    );
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /^text\/csv\b/);
+    assert.match(
+      response.headers.get("content-disposition") ?? "",
+      /^attachment; filename="transfers\.csv"$/,
+    );
+    const lines = (await response.text()).split("\r\n");
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    assert.deepEqual(lines, [
+      "from,to,amount_base_units,ledger,tx_hash,indexed_at",
+      ...rows.slice(1).reverse().map(
+        ({ from, to, amount, ledger, txHash }) =>
+          `${from},${to},${amount},${ledger},${txHash},${timestamp}`,
+      ),
+      "",
+    ]);
+  }, createApiRouter());
+});
+
+test("transfer CSV requires authentication and an account filter", async () => {
+  useMockLists({});
+  await withServer(async (baseUrl) => {
+    const url = `${baseUrl}/api/v1/transfers/export.csv`;
+    assert.equal((await fetch(`${url}?address=GACCOUNT`)).status, 401);
+    const missing = await fetch(url, { headers: authHeaders() });
+    assert.equal(missing.status, 400);
+    assert.deepEqual(await missing.json(), { error: "address is required" });
+    const empty = await fetch(`${url}?address=GACCOUNT`, {
+      headers: authHeaders(),
+    });
+    assert.equal(empty.status, 200);
+    assert.equal(
+      await empty.text(),
+      "from,to,amount_base_units,ledger,tx_hash,indexed_at\r\n",
+    );
+  }, createApiRouter());
+});
+
 test(
   "webhook registration accepts HTTPS targets and deletion removes the saved row",
   async () => {

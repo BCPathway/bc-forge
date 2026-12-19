@@ -675,6 +675,39 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /api/v1/transfers/export.csv:
+    get:
+      operationId: exportTransfersCsv
+      tags:
+        - events
+      summary: Download a transfer history CSV for one account
+      description: |
+        Streams transfers where the account is the sender or recipient, newest
+        first. Rows contain `from`, `to`, `amount_base_units`, `ledger`,
+        `tx_hash`, and `indexed_at`. Amounts are emitted in exact integer base
+        units and the indexing timestamp is ISO 8601 UTC.
+      parameters:
+        - name: address
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/from_ledger"
+      responses:
+        "200":
+          description: Transfer history as a downloadable CSV.
+          content:
+            text/csv:
+              schema:
+                type: string
+        "400":
+          description: Missing address or invalid ledger filter.
+        "401":
+          description: Unauthorized.
+        "500":
+          description: Internal server error.
+
   /api/v1/burns:
     get:
       operationId: listBurns
