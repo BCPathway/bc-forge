@@ -34,7 +34,7 @@ fn extend_instance_ttl(env: &Env) {
 /// * `caller` - The address requesting the pause (must have Pauser role).
 ///
 /// # Panics
-/// Panics if the contract is already paused.
+/// Panics if the caller lacks authorization or the contract is already paused.
 pub fn pause(env: Env, caller: Address) {
     admin::require_role(&env, admin::Role::Pauser, &caller);
     if is_paused(&env) {
@@ -52,9 +52,9 @@ pub fn pause(env: Env, caller: Address) {
 /// * `caller` - The address requesting the unpause (must have Pauser role).
 ///
 /// # Panics
-/// Panics if the contract is not paused.
+/// Panics if the caller lacks authorization or the contract is not paused.
 pub fn unpause(env: Env, caller: Address) {
-    admin::require_pauser(&env, &caller);
+    admin::require_role(&env, admin::Role::Pauser, &caller);
     if !is_paused(&env) {
         panic!("contract is not paused");
     }
@@ -64,15 +64,13 @@ pub fn unpause(env: Env, caller: Address) {
 
 /// Returns `true` if the contract is currently paused.
 pub fn is_paused(env: &Env) -> bool {
-    let paused = env
-        .storage()
-        .instance()
-        .get(&LifecycleKey::Paused)
-        .unwrap_or(false);
-    if env.storage().instance().has(&LifecycleKey::Paused) {
-        extend_instance_ttl(env);
+    match env.storage().instance().get::<_, bool>(&LifecycleKey::Paused) {
+        Some(paused) => {
+            extend_instance_ttl(env);
+            paused
+        }
+        None => false,
     }
-    paused
 }
 
 /// Guard function — panics if the contract is paused.
@@ -100,9 +98,7 @@ mod tests {
     use super::*;
     use soroban_sdk::testutils::Address as _;
     use soroban_sdk::testutils::Ledger;
-    use soroban_sdk::Env;
-
-    use soroban_sdk::{contract, contractimpl};
+    use soroban_sdk::{contract, contractimpl, Env};
 
     #[contract]
     struct LifecycleContract;
@@ -201,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn test_pauser_role_can_unpause() {
+    fn test_pauser_role_can_pause_and_unpause() {
         let env = Env::default();
         env.mock_all_auths();
         let (client, admin) = setup(&env);
@@ -211,15 +207,22 @@ mod tests {
             admin::grant_role(&env, &admin, admin::Role::Pauser, &pauser);
         });
 
-        // Pause system
-        client.pause(&admin);
+        client.pause(&pauser);
         assert!(client.is_paused());
 
-        // Switch context to Pauser address and unpause system
         client.unpause(&pauser);
-
-        // Verify state returns to active
         assert!(!client.is_paused());
+    }
+
+    #[test]
+    #[should_panic(expected = "HostError")]
+    fn test_non_pauser_cannot_pause() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (client, _admin) = setup(&env);
+        let stranger = Address::generate(&env);
+
+        client.pause(&stranger);
     }
 
     #[test]
