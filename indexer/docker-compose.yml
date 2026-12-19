@@ -36,6 +36,7 @@ services:
       RPC_URL: https://soroban-testnet.stellar.org
       CONTRACT_ID: ${CONTRACT_ID:?Set CONTRACT_ID in indexer/.env or your shell}
       INDEXER_API_TOKEN: ${INDEXER_API_TOKEN:?Set INDEXER_API_TOKEN in indexer/.env or your shell}
+      INDEXER_WEBHOOK_SECRET: ${INDEXER_WEBHOOK_SECRET:-}
       PORT: 3000
     ports:
       - '3000:3000'
