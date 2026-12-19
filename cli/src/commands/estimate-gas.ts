@@ -24,14 +24,20 @@ const ARG_TYPES = [
   "i64",
   "u128",
   "i128",
-];
+] as const;
+
+type ArgType = (typeof ARG_TYPES)[number];
+
+function isArgType(type: string): type is ArgType {
+  return (ARG_TYPES as readonly string[]).includes(type);
+}
 
 /** Parse one `type:value` contract argument, such as `i128:100`. */
 export function parseContractArg(spec: string): xdr.ScVal {
   const separator = spec.indexOf(":");
   const type = spec.slice(0, separator);
   const value = spec.slice(separator + 1);
-  if (separator < 1 || !ARG_TYPES.includes(type)) {
+  if (separator < 1 || !isArgType(type)) {
     throw new Error(
       `Invalid argument "${spec}". Use <type>:<value> with one of: ${ARG_TYPES.join(", ")}.`,
     );
@@ -86,9 +92,7 @@ export async function estimateGas(
     readWriteEntries: footprint.readWrite.length,
     resourceFeeStroops: response.minResourceFee,
     inclusionFeeStroops: BASE_FEE,
-    totalFeeStroops: String(
-      BigInt(response.minResourceFee) + BigInt(BASE_FEE),
-    ),
+    totalFeeStroops: String(BigInt(response.minResourceFee) + BigInt(BASE_FEE)),
   };
 }
 
