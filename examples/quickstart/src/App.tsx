@@ -243,40 +243,50 @@ function RecentMints({ indexerUrl, indexerToken }: { indexerUrl: string; indexer
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchMints = useCallback(async () => {
-    if (!indexerUrl) return;
-    
+  const fetchMints = useCallback(async (signal?: AbortSignal) => {
+    if (!indexerUrl) {
+      setMints([]);
+      setError(null);
+      return;
+    }
+
     setLoading(true);
     setError(null);
-    
+
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
       };
-      
+
       if (indexerToken) {
         headers['Authorization'] = `Bearer ${indexerToken}`;
       }
-      
+
       const response = await fetch(`${indexerUrl}/api/v1/mints?limit=10`, {
         headers,
+        signal,
       });
-      
+
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
-      
+
       const data = await response.json();
+      if (signal?.aborted) return;
       setMints(data.data || []);
     } catch (err) {
+      if (signal?.aborted) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'Failed to fetch mints');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [indexerUrl, indexerToken]);
 
   useEffect(() => {
-    fetchMints();
+    const controller = new AbortController();
+    void fetchMints(controller.signal);
+    return () => controller.abort();
   }, [fetchMints]);
 
   if (loading) {
