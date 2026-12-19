@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { StrKey } from "@stellar/stellar-sdk";
-import { useBalance, useEstimateFee, useTransfer } from "../hooks";
+import { useBalance, useBcForgeClient, useEstimateFee, useTransfer } from "../hooks";
 import { Alert } from "../components/Alert";
 import {
   TransferReceiptModal,
@@ -19,6 +19,16 @@ export const TRANSFER_INVALID_AMOUNT_ERROR =
   "Amount must be a positive whole number";
 /** Validation message shown when the amount exceeds the live balance. */
 export const TRANSFER_INSUFFICIENT_BALANCE_ERROR = "Insufficient balance";
+
+/** Explorer base URLs by network passphrase (originating network). */
+export const EXPLORER_URL_BY_PASSPHRASE: Record<string, string> = {
+  "Test SDF Network ; September 2015":
+    "https://stellar.expert/explorer/testnet/tx",
+  "Public Global Stellar Network ; September 2015":
+    "https://stellar.expert/explorer/public/tx",
+  "Test SDF Future Network ; October 2022":
+    "https://stellar.expert/explorer/futurenet/tx",
+};
 
 /** Default explorer used for the receipt's "View on Explorer" link. */
 export const DEFAULT_TRANSFER_EXPLORER_URL =
@@ -99,7 +109,7 @@ export interface TransferScreenProps {
   adapterPublicKey?: string;
   /** Formats a bigint balance for display. Defaults to plain string rendering. */
   formatBalance?: (balance: bigint) => string;
-  /** Base URL for transaction exploration; defaults to Stellar Expert testnet. */
+  /** Base URL for transaction exploration. When omitted, resolved from originating network. */
   explorerUrl?: string;
   /** Invoked when a transfer confirms on-chain (#1216). */
   onTransferConfirmed?: (receipt: TransferReceipt) => void;
@@ -130,12 +140,19 @@ export const TransferScreen: React.FC<TransferScreenProps> = ({
   walletAddress,
   adapterPublicKey,
   formatBalance,
-  explorerUrl = DEFAULT_TRANSFER_EXPLORER_URL,
+  explorerUrl,
   onTransferConfirmed,
   style,
   className,
 }) => {
   const connectedAddress = walletAddress ?? adapterPublicKey;
+  const bcClient = useBcForgeClient() as unknown as { networkPassphrase?: string };
+  const resolvedExplorerUrl =
+    explorerUrl !== undefined
+      ? explorerUrl
+      : (bcClient?.networkPassphrase
+          ? EXPLORER_URL_BY_PASSPHRASE[bcClient.networkPassphrase]
+          : undefined);
   const {
     data: balance,
     loading: balanceLoading,
@@ -160,6 +177,7 @@ export const TransferScreen: React.FC<TransferScreenProps> = ({
   const [amountText, setAmountText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<TransferReceipt | null>(null);
+  const [receiptExplorerUrl, setReceiptExplorerUrl] = useState<string | undefined>(undefined);
   const submittingRef = useRef(false);
 
   const destinationError = validateTransferDestination(
@@ -225,20 +243,25 @@ export const TransferScreen: React.FC<TransferScreenProps> = ({
       return;
     submittingRef.current = true;
     setSubmitting(true);
+    // Capture submitting-account/network/amount before awaiting submission (#14).
+    const from = connectedAddress;
     const to = destination.trim();
+    const submittedAmount = amount;
+    const originatingExplorerUrl = resolvedExplorerUrl;
     try {
       // No source Keypair is passed: the SDK client signs with the connected
       // wallet adapter, and the transfer moves from the connected address.
-      const result = await transfer(connectedAddress, to, amount);
+      const result = await transfer(from, to, submittedAmount);
       const confirmed: TransferReceipt = {
-        from: connectedAddress,
+        from,
         to,
-        amount,
+        amount: submittedAmount,
         hash: result.hash,
         timestamp: new Date(),
       };
       setDestination("");
       setAmountText("");
+      setReceiptExplorerUrl(originatingExplorerUrl);
       setReceipt(confirmed);
       onTransferConfirmed?.(confirmed);
       void refetchBalance();
@@ -459,7 +482,7 @@ export const TransferScreen: React.FC<TransferScreenProps> = ({
       <TransferReceiptModal
         receipt={receipt}
         onClose={closeReceipt}
-        explorerUrl={explorerUrl}
+        explorerUrl={receiptExplorerUrl}
         formatAmount={formatBalance}
       />
     </section>
