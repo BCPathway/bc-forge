@@ -138,6 +138,28 @@
       color 150ms ease;
   }
 
+  /* Match highContrast in react/src/theme.ts before the provider mounts. */
+  :root[data-theme="high-contrast"] {
+    --bc-brand-primary: #002466;
+    --bc-brand-primary-hover: #00143d;
+    --bc-brand-primary-subtle: #f0f5ff;
+    --bc-stellar-blue: #002466;
+    --bc-stellar-blue-deep: #00143d;
+    --bc-surface: #ffffff;
+    --bc-surface-elevated: #ffffff;
+    --bc-surface-overlay: #ffffff;
+    --bc-surface-glass: #ffffff;
+    --bc-surface-glass-border: #303030;
+    --bc-surface-gradient: linear-gradient(#ffffff, #ffffff);
+    --bc-surface-gradient-elevated: linear-gradient(#ffffff, #ffffff);
+    --bc-background-canvas: #f5f5f5;
+    --bc-text: #000000;
+    --bc-text-muted: #303030;
+    --bc-border: #303030;
+    --bc-focus-ring: #002466;
+    transition: none;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     html {
       transition: none;
