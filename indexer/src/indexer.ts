@@ -427,6 +427,44 @@ export async function processEvent(
         });
         break;
       }
+      case "v_create":
+      case "v_topup":
+      case "v_revoke":
+      case "v_trans": {
+        const decoded = scValToNative(data as any);
+        // Minimal vesting schedule lifecycle projection (#40): publish decoded event.
+        const row = await persistIndexedRow(database as any, "vestingScheduleEvent" as any, {
+          eventType: topic,
+          scheduleId: scValString(decoded[0]),
+          contractId: (event as any).contractId?.toString?.() ?? null,
+          payload: JSON.stringify(decoded, (_k, v) => typeof v === "bigint" ? v.toString() : v),
+          ledger: event.ledger,
+          txHash: event.txHash,
+        }).catch(() => null);
+        publishIndexerEvent({
+          type: "vestingSchedule",
+          data: (row ?? { eventType: topic, scheduleId: scValString(decoded[0]), ledger: event.ledger, txHash: event.txHash }) as any,
+        });
+        break;
+      }
+      case "miles_set":
+      case "miles_can": {
+        const decoded = scValToNative(data as any);
+        // Minimal vesting milestone lifecycle projection (#41).
+        const row = await persistIndexedRow(database as any, "vestingMilestoneEvent" as any, {
+          eventType: topic,
+          scheduleId: scValString(decoded[0]),
+          contractId: (event as any).contractId?.toString?.() ?? null,
+          amount: decoded[1] !== undefined ? scValString(decoded[1]) : null,
+          ledger: event.ledger,
+          txHash: event.txHash,
+        }).catch(() => null);
+        publishIndexerEvent({
+          type: "vestingMilestone",
+          data: (row ?? { eventType: topic, scheduleId: scValString(decoded[0]), ledger: event.ledger, txHash: event.txHash }) as any,
+        });
+        break;
+      }
       case "v_rel": {
         const decoded = scValToNative(data as any);
         // vesting `v_rel`: (beneficiary, amount)
