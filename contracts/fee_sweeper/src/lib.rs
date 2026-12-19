@@ -175,6 +175,7 @@ impl FeeSweeperContract {
         token: Address,
     ) -> Result<(i128, i128), SweeperError> {
         caller.require_auth();
+        bc_forge_ttl::extend_instance_ttl(&env);
         let config = read_config(&env)?;
         let is_keeper = Self::get_keepers(env.clone()).contains(&caller);
 
@@ -182,6 +183,7 @@ impl FeeSweeperContract {
         let last_key = DataKey::LastSweep(token.clone());
         if !is_keeper {
             if let Some(last) = env.storage().persistent().get::<_, u32>(&last_key) {
+                bc_forge_ttl::extend_storage_ttl_for_key(&env, &last_key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
                 if now < last.saturating_add(config.min_interval_ledgers) {
                     return Err(SweeperError::RateLimited);
                 }
@@ -197,6 +199,7 @@ impl FeeSweeperContract {
 
         let (treasury_amount, vault_amount) = compute_split(balance, config.split_bps);
         env.storage().persistent().set(&last_key, &now);
+        bc_forge_ttl::extend_storage_ttl_for_key(&env, &last_key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
 
         if treasury_amount > 0 {
             client.transfer(&this, &config.treasury, &treasury_amount);

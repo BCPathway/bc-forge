@@ -186,9 +186,9 @@ impl YieldVaultContract {
     }
 
     fn write_balance(env: &Env, id: &Address, balance: i128) {
-        env.storage()
-            .persistent()
-            .set(&DataKey::Balance(id.clone()), &balance);
+        let key = DataKey::Balance(id.clone());
+        env.storage().persistent().set(&key, &balance);
+        bc_forge_ttl::extend_storage_ttl_for_key(env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
     }
 
     fn read_total_assets(env: &Env) -> i128 {
@@ -222,9 +222,9 @@ impl YieldVaultContract {
     }
 
     fn write_queued_withdrawal(env: &Env, user: &Address, queued: &QueuedWithdrawal) {
-        env.storage()
-            .persistent()
-            .set(&DataKey::QueuedWithdrawal(user.clone()), queued);
+        let key = DataKey::QueuedWithdrawal(user.clone());
+        env.storage().persistent().set(&key, queued);
+        bc_forge_ttl::extend_storage_ttl_for_key(env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
     }
 
     fn remove_queued_withdrawal(env: &Env, user: &Address) {
@@ -240,9 +240,9 @@ impl YieldVaultContract {
     }
 
     fn write_user_emergency_state(env: &Env, user: &Address, state: &UserEmergencyState) {
-        env.storage()
-            .persistent()
-            .set(&DataKey::UserEmergencyState(user.clone()), state);
+        let key = DataKey::UserEmergencyState(user.clone());
+        env.storage().persistent().set(&key, state);
+        bc_forge_ttl::extend_storage_ttl_for_key(env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
     }
 
     fn check_and_update_emergency_cap(
@@ -300,6 +300,7 @@ impl YieldVaultContract {
         token_contract_id: Address,
     ) -> Result<(), VaultError> {
         env.current_contract_address().require_auth();
+        bc_forge_ttl::extend_instance_ttl(&env);
 
         if bc_forge_admin::has_admin(&env) {
             return Err(VaultError::AlreadyInitialized);
@@ -338,6 +339,7 @@ impl YieldVaultContract {
         min_shares_out: i128,
     ) -> Result<i128, VaultError> {
         Self::ensure_initialized(&env)?;
+        bc_forge_ttl::extend_instance_ttl(&env);
         // #733 – pause guard on deposit only; withdraw is always open.
         Self::ensure_not_paused(&env)?;
         caller.require_auth();
@@ -439,6 +441,7 @@ impl YieldVaultContract {
     /// Claim a queued withdrawal after the cooldown release ledger has passed.
     pub fn claim_withdrawal(env: Env, caller: Address) -> Result<i128, VaultError> {
         Self::ensure_initialized(&env)?;
+        bc_forge_ttl::extend_instance_ttl(&env);
         caller.require_auth();
 
         let queued =
@@ -471,6 +474,7 @@ impl YieldVaultContract {
         min_tokens_out: i128,
     ) -> Result<i128, VaultError> {
         Self::ensure_initialized(&env)?;
+        bc_forge_ttl::extend_instance_ttl(&env);
         caller.require_auth();
 
         if shares == 0 {

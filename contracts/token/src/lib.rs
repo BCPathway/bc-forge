@@ -349,9 +349,9 @@ impl BcForgeToken {
     }
 
     fn write_balance(env: &Env, address: &Address, amount: i128) {
-        env.storage()
-            .persistent()
-            .set(&DataKey::Balance(address.clone()), &amount);
+        let key = DataKey::Balance(address.clone());
+        env.storage().persistent().set(&key, &amount);
+        bc_forge_ttl::extend_storage_ttl_for_key(env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
     }
 
     fn read_supply(env: &Env) -> i128 {
@@ -390,9 +390,9 @@ impl BcForgeToken {
     }
 
     fn persist_allowance_data(env: &Env, from: &Address, spender: &Address, data: &AllowanceData) {
-        env.storage()
-            .persistent()
-            .set(&DataKey::Allowance(from.clone(), spender.clone()), data);
+        let key = DataKey::Allowance(from.clone(), spender.clone());
+        env.storage().persistent().set(&key, data);
+        bc_forge_ttl::extend_storage_ttl_for_key(env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
         Self::remove_legacy_allowance_exp(env, from, spender);
     }
 
@@ -726,9 +726,9 @@ impl BcForgeToken {
     }
 
     fn write_nonce(env: &Env, address: &Address, nonce: u64) {
-        env.storage()
-            .persistent()
-            .set(&DataKey::Nonce(address.clone()), &nonce);
+        let key = DataKey::Nonce(address.clone());
+        env.storage().persistent().set(&key, &nonce);
+        bc_forge_ttl::extend_storage_ttl_for_key(env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
     }
 
     fn read_minter_allowance(env: &Env, minter: &Address) -> Option<i128> {
@@ -780,9 +780,9 @@ impl BcForgeToken {
     }
 
     fn write_mint_stream(env: &Env, stream_id: u64, stream: &MintStream) {
-        env.storage()
-            .persistent()
-            .set(&DataKey::MintStream(stream_id), stream);
+        let key = DataKey::MintStream(stream_id);
+        env.storage().persistent().set(&key, stream);
+        bc_forge_ttl::extend_storage_ttl_for_key(env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
     }
 
     fn claimable_stream_amount(stream: &MintStream, current_ledger: u32) -> i128 {
@@ -1008,9 +1008,9 @@ impl BcForgeToken {
         if account == env.current_contract_address() {
             return Err(TokenError::CannotFreezeReserve);
         }
-        env.storage()
-            .persistent()
-            .set(&DataKey::Frozen(account.clone()), &true);
+        let key = DataKey::Frozen(account.clone());
+        env.storage().persistent().set(&key, &true);
+        bc_forge_ttl::extend_storage_ttl_for_key(&env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
         events::emit_account_frozen(&env, &caller, &account);
         Ok(())
     }
@@ -1126,6 +1126,7 @@ impl BcForgeToken {
         let key = DataKey::AddressFilter(account.clone());
         if status {
             env.storage().persistent().set(&key, &true);
+            bc_forge_ttl::extend_storage_ttl_for_key(env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
         } else {
             env.storage().persistent().remove(&key);
         }
