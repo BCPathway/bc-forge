@@ -27,6 +27,7 @@ export type {
   BatchMintRecipient,
   bcForgeClientConfig,
   RbacInitResult,
+  RoleHierarchy,
   TransactionResult,
 } from './client';
 /**
@@ -35,8 +36,21 @@ export type {
  * is submitted.
  */
 export type { DryRunResult, DryRunFootprint } from './client';
-export { buildInvokeTransaction, submitTransaction, scValToNative } from './utils';
-export { bcForgeEventType, decodeEvent, decodeDiagnosticEvent, subscribeEvents, onMint, onTransfer, onVaultDeposit } from './events';
+export {
+  buildInvokeTransaction,
+  submitTransaction,
+  scValToNative,
+  TransactionQueue,
+} from './utils';
+export {
+  bcForgeEventType,
+  decodeEvent,
+  decodeDiagnosticEvent,
+  subscribeEvents,
+  onMint,
+  onTransfer,
+  onVaultDeposit,
+} from './events';
 export type { bcForgeEvent, SubscriptionOptions, EventListenerOptions } from './events';
 export * from './errors';
 export * from './mockClient';
@@ -49,12 +63,37 @@ export { LobstrAdapter } from './adapters/lobstrAdapter';
 export { XBullAdapter } from './adapters/xbullAdapter';
 export { PrivateKeyAdapter } from './adapters/privateKeyAdapter';
 export type { PrivateKeyAdapterOptions } from './adapters/privateKeyAdapter';
+export {
+  PasskeyWalletAdapter,
+  normalizeWebAuthnSignature,
+  buildSep0043SignatureScVal,
+} from './adapters/passkeyAdapter';
+export type {
+  PasskeyWalletAdapterOptions,
+  Sep0043WebAuthnSignature,
+  WebAuthnCredential,
+  WebAuthnCredentialsContainer,
+  WebAuthnAuthenticatorAssertionResponse,
+  WebAuthnPublicKeyCredentialRequestOptions,
+} from './adapters/passkeyAdapter';
 
 // ─── Vault and Wrapper Clients (#744) ────────────────────────────────────────
 export { VaultClient } from './vaultClient';
 export type { VaultClientConfig } from './vaultClient';
 export { WrapperClient } from './wrapperClient';
 export type { WrapperClientConfig } from './wrapperClient';
+
+// ─── Vesting and Split Clients (#1356, #1357) ────────────────────────────────
+export { VestingClient } from './vestingClient';
+export type {
+  Signer,
+  VestingClientConfig,
+  VestingSchedule,
+  Milestone,
+  CreateVestingParams,
+} from './vestingClient';
+export { SplitClient, InvoiceStatus } from './splitClient';
+export type { SplitClientConfig, Recipient, Invoice, FailedPayout } from './splitClient';
 
 // ─── APY helpers (#745) ──────────────────────────────────────────────────────
 export {
@@ -64,13 +103,7 @@ export {
   compoundingPeriodsPerYear,
   timeWeightedYield,
 } from './apy';
-export type {
-  ApyOptions,
-  ApyResult,
-  ApySnapshot,
-  CompoundingFrequency,
-  YieldWindow,
-} from './apy';
+export type { ApyOptions, ApyResult, ApySnapshot, CompoundingFrequency, YieldWindow } from './apy';
 
 // ─── Generated Contract Bindings (#926) ──────────────────────────────────────
 // Auto-generated TypeScript bindings from `stellar contract bindings typescript`.
