@@ -171,12 +171,11 @@ async function simulateI128(
   try {
     const tx = buildSimTx(networkPassphrase, contract, method);
 
-    // The Stellar SDK supports `getLedgerEntries` with a ledger argument so
-    // we can read state at a historical ledger. For RPC simulation we use
-    // the current tip and rely on the node's ledger window.
-    const simulated: any = ledger
-      ? await (server as any).simulateTransaction(tx, ledger)
-      : await server.simulateTransaction(tx);
+    // Soroban RPC simulation evaluates against the latest ledger; the
+    // simulateTransaction API does not accept a historical ledger argument.
+    // `ledger` is retained in the signature for compatibility but not passed.
+    void ledger;
+    const simulated: any = await server.simulateTransaction(tx);
 
     if (simulated.error) return null;
     if (!simulated.result) return null;
@@ -387,6 +386,9 @@ export async function calculateApy(options: ApyOptions): Promise<ApyResult | nul
   // 2. Calculate the look-back anchor ledger (clamped to sequence >= 1).
   const historicalLedger = Math.max(1, latestLedger - lookbackLedgers);
   const actualWindow = latestLedger - historicalLedger;
+  if (actualWindow <= 0) {
+    return null;
+  }
 
   // 3. Read both snapshots concurrently.
   const [historical, current] = await Promise.all([
@@ -396,6 +398,9 @@ export async function calculateApy(options: ApyOptions): Promise<ApyResult | nul
 
   // 4. Validate that we have valid share prices at both snapshots.
   if (historical.sharePrice === null || current.sharePrice === null) {
+    return null;
+  }
+  if (historical.sharePrice === 0) {
     return null;
   }
 
