@@ -427,6 +427,23 @@ export async function processEvent(
         });
         break;
       }
+      case "v_create": {
+        const [scheduleId, beneficiary, amount, cliffLedger, endLedger, revocable] =
+          scValToNative(data);
+        await database.vestingSchedule.create({
+          data: {
+            scheduleId: scValString(scheduleId),
+            beneficiary: scValString(beneficiary),
+            amount: scValString(amount),
+            cliffLedger: BigInt(cliffLedger),
+            endLedger: BigInt(endLedger),
+            revocable,
+            ledger: event.ledger,
+            txHash: event.txHash,
+          },
+        });
+        break;
+      }
       case "v_rel": {
         const decoded = scValToNative(data as any);
         // vesting `v_rel`: (beneficiary, amount)
@@ -439,6 +456,18 @@ export async function processEvent(
         publishIndexerEvent({
           type: "vestingClaim",
           data: row as unknown as Record<string, unknown>,
+        });
+        break;
+      }
+      case "inv_crtd": {
+        const [invoiceId, totalAmount] = scValToNative(data);
+        await database.splitInvoice.create({
+          data: {
+            invoiceId: scValString(invoiceId),
+            totalAmount: scValString(totalAmount),
+            ledger: event.ledger,
+            txHash: event.txHash,
+          },
         });
         break;
       }

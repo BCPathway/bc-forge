@@ -28,6 +28,8 @@ function makeFakeDatabase(
     mint: { deleteMany: (args: { where: unknown }) => operation('mint', args.where) },
     burn: { deleteMany: (args: { where: unknown }) => operation('burn', args.where) },
     transfer: { deleteMany: (args: { where: unknown }) => operation('transfer', args.where) },
+    vestingSchedule: { deleteMany: (args: { where: unknown }) => operation('vestingSchedule', args.where) },
+    splitInvoice: { deleteMany: (args: { where: unknown }) => operation('splitInvoice', args.where) },
     lastIndexedLedger: {
       upsert: async (args: { update: unknown }) => {
         updatedCursor = args.update;
@@ -61,6 +63,8 @@ test('reorg reconciliation rewinds to last matching ledger and prunes later rows
     mint: [{ ledger: 1 }, { ledger: 3 }, { ledger: 4 }],
     burn: [{ ledger: 2 }, { ledger: 4 }],
     transfer: [{ ledger: 3 }, { ledger: 4 }],
+    vestingSchedule: [{ ledger: 2 }, { ledger: 3 }],
+    splitInvoice: [{ ledger: 1 }, { ledger: 4 }],
     indexedLedger: persisted.map(({ ledger }) => ({ ledger })),
   };
   const fake = makeFakeDatabase(persisted, rows);
@@ -86,6 +90,8 @@ test('reorg reconciliation rewinds to last matching ledger and prunes later rows
     { model: 'mint', where: { ledger: { gt: 2 } } },
     { model: 'burn', where: { ledger: { gt: 2 } } },
     { model: 'transfer', where: { ledger: { gt: 2 } } },
+    { model: 'vestingSchedule', where: { ledger: { gt: 2 } } },
+    { model: 'splitInvoice', where: { ledger: { gt: 2 } } },
     { model: 'indexedLedger', where: { ledger: { gt: 2 } } },
   ]);
   assert.deepEqual(fake.updatedCursor(), {
@@ -97,6 +103,8 @@ test('reorg reconciliation rewinds to last matching ledger and prunes later rows
     mint: [{ ledger: 1 }],
     burn: [{ ledger: 2 }],
     transfer: [],
+    vestingSchedule: [{ ledger: 2 }],
+    splitInvoice: [{ ledger: 1 }],
     indexedLedger: [{ ledger: 1 }, { ledger: 2 }],
   });
 });
