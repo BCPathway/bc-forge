@@ -36,28 +36,50 @@ const BADGE_BASE: React.CSSProperties = {
   whiteSpace: 'nowrap',
 };
 
-/** Badge label. When `onClick` is provided the element becomes a
- * keyboard-focusable interactive control (role="button", tabIndex={0},
- * Enter/Space activation). Pass explicit `role` or `tabIndex` to override. */
+/**
+ * Badge label. When `onClick` is provided the element becomes a
+ * keyboard-focusable interactive control (`role="button"`, `tabIndex={0}`,
+ * Enter/Space activation). Pass explicit `role` or `tabIndex` to override.
+ */
 export const Badge = forwardRef<HTMLSpanElement, BadgeProps>(function Badge(
-  { variant = 'default', size = 'md', style, onClick, onKeyDown, children, ...rest },
+  {
+    variant = 'default',
+    size = 'md',
+    role,
+    tabIndex,
+    style,
+    onClick,
+    onKeyDown,
+    children,
+    ...rest
+  },
   ref,
 ) {
-  const isInteractive = Boolean(onClick);
+  const isInteractive = typeof onClick === 'function';
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLSpanElement>) => {
-    if (isInteractive && (e.key === 'Enter' || e.key === ' ')) {
-      e.preventDefault();
-      onClick!(e as unknown as React.MouseEvent<HTMLSpanElement>);
-    }
     onKeyDown?.(e);
+
+    if (!isInteractive || e.defaultPrevented) {
+      return;
+    }
+
+    if (e.key === 'Enter' || e.key === ' ') {
+      if (e.key === ' ') {
+        e.preventDefault();
+      }
+      onClick(e as unknown as React.MouseEvent<HTMLSpanElement>);
+    }
   };
+
+  const resolvedRole = role ?? (isInteractive ? 'button' : undefined);
+  const resolvedTabIndex = tabIndex ?? (isInteractive ? 0 : undefined);
 
   return (
     <span
       ref={ref}
-      role={isInteractive ? 'button' : undefined}
-      tabIndex={isInteractive ? 0 : undefined}
+      role={resolvedRole}
+      tabIndex={resolvedTabIndex}
       style={{
         ...BADGE_BASE,
         ...VARIANT_STYLES[variant],

@@ -1,13 +1,29 @@
+
 // SPDX-License-Identifier: MIT
+
 import "@testing-library/jest-dom";
-import { render, screen, act } from "@testing-library/react";
+import React from "react";
+import {
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+
 import {
   ConnectionStatusBar,
   getNetworkName,
   getLatencyTier,
 } from "./ConnectionStatusBar";
+
+import {
+  useOptionalBcForgeClient,
+  useWallet,
+} from "../context";
+
+// Mock external SDK dependency.
 jest.mock("@bc-forge/sdk", () => ({}));
 
+// Mock BC Forge context.
 jest.mock("../context", () => ({
   useWallet: jest.fn(),
   useOptionalBcForgeClient: jest.fn(),
@@ -17,12 +33,19 @@ jest.mock("../context", () => ({
       : `${key.slice(0, chars)}…${key.slice(-chars)}`,
 }));
 
-import { useWallet } from "../context";
+const SAMPLE_PUBLIC_KEY =
+  "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
 
 describe("ConnectionStatusBar", () => {
-  const mockUseWallet = useWallet as unknown as jest.Mock;
+  const mockUseWallet = useWallet as jest.Mock;
+  const mockUseOptionalBcForgeClient =
+    useOptionalBcForgeClient as jest.Mock;
 
   beforeEach(() => {
+    jest.clearAllMocks();
+
+    mockUseOptionalBcForgeClient.mockReturnValue(null);
+
     mockUseWallet.mockReturnValue({
       status: "disconnected",
       connected: false,
@@ -35,145 +58,253 @@ describe("ConnectionStatusBar", () => {
     });
   });
 
+  // --------------------------------------------------
+  // Helper function tests
+  // --------------------------------------------------
+
   describe("helper functions", () => {
-    it("getNetworkName correctly maps network passphrases", () => {
+    describe("getNetworkName", () => {
+      it.each([
+        [
+          "Public Global Stellar Network ; September 2015",
+          "Mainnet",
+        ],
+        [
+          "Test SDF Network ; September 2015",
+          "Testnet",
+        ],
+        [
+          "Future SDF Network ; September 2015",
+          "Futurenet",
+        ],
+        [
+          "Standalone Network ; February 2017",
+          "Localnet",
+        ],
+        [
+          "Some custom passphrase",
+          "Custom",
+        ],
+        [null, "No Network"],
+      ])(
+        "maps %j to %s",
+        (passphrase, expected) => {
+          expect(getNetworkName(passphrase)).toBe(expected);
+        },
+      );
+    });
+
+    describe("getLatencyTier", () => {
+      it.each([
+        [0, "good", "#16a34a"],
+        [120, "good", "#16a34a"],
+        [499, "good", "#16a34a"],
+        [500, "medium", "#ca8a04"],
+        [1500, "medium", "#ca8a04"],
+        [1501, "slow", "#dc2626"],
+        [null, "offline", "#dc2626"],
+      ])(
+        "classifies %s ms as %s",
+        (latencyMs, tier, color) => {
+          expect(getLatencyTier(latencyMs)).toMatchObject({
+            tier,
+            color,
+          });
+        },
+      );
+    });
+  });
+
+  // --------------------------------------------------
+  // Wallet connection state
+  // --------------------------------------------------
+
+  describe("wallet connection state", () => {
+    it("renders disconnected state by default", () => {
+      render(
+        <ConnectionStatusBar pingIntervalMs={0} />,
+      );
+
       expect(
-        getNetworkName("Public Global Stellar Network ; September 2015"),
-      ).toBe("Mainnet");
-      expect(getNetworkName("Test SDF Network ; September 2015")).toBe(
-        "Testnet",
+        screen.getByTestId("connection-status-bar"),
+      ).toBeInTheDocument();
+
+      expect(
+        screen.getByText("Wallet Disconnected"),
+      ).toBeInTheDocument();
+    });
+
+    it("renders connected wallet name, truncated address, and network pill", () => {
+      mockUseWallet.mockReturnValue({
+        status: "connected",
+        connected: true,
+        publicKey: SAMPLE_PUBLIC_KEY,
+        name: "freighter",
+        error: null,
+        isHardwareWallet: true,
+        connect: jest.fn(),
+        disconnect: jest.fn(),
+      });
+
+      render(
+        <ConnectionStatusBar pingIntervalMs={0} />,
       );
-      expect(getNetworkName("Future SDF Network ; September 2015")).toBe(
-        "Futurenet",
+
+      expect(
+        screen.getByTestId("wallet-name"),
+      ).toHaveTextContent("freighter");
+
+      expect(
+        screen.getByTestId("wallet-address"),
+      ).toHaveTextContent("GA5Z…KZVN");
+
+      expect(
+        screen.getByTestId("network-pill"),
+      ).toBeInTheDocument();
+    });
+
+    it("displays a badge for the wrong-network error state", () => {
+      mockUseWallet.mockReturnValue({
+        status: "wrong-network",
+        connected: false,
+        publicKey: null,
+        name: "freighter",
+        error: new Error(
+          "Wallet connected to different network",
+        ),
+        isHardwareWallet: false,
+        connect: jest.fn(),
+        disconnect: jest.fn(),
+      });
+
+      render(
+        <ConnectionStatusBar pingIntervalMs={0} />,
       );
-      expect(getNetworkName("Standalone Network ; February 2017")).toBe(
-        "Localnet",
-      );
-      expect(getNetworkName("Some custom passphrase")).toBe("Custom");
-      expect(getNetworkName(null)).toBe("No Network");
-    });
 
-    it("getLatencyTier correctly categorizes response times", () => {
-      expect(getLatencyTier(120).tier).toBe("good");
-      expect(getLatencyTier(120).color).toBe("#16a34a"); // green
-
-      expect(getLatencyTier(499).tier).toBe("good");
-      expect(getLatencyTier(500).tier).toBe("medium");
-      expect(getLatencyTier(500).color).toBe("#ca8a04"); // yellow
-
-      expect(getLatencyTier(1500).tier).toBe("medium");
-      expect(getLatencyTier(1501).tier).toBe("slow");
-
-      expect(getLatencyTier(null).tier).toBe("offline");
+      expect(
+        screen.getByTestId("wallet-error-badge"),
+      ).toHaveTextContent("Network Mismatch");
     });
   });
 
-  it("renders disconnected state by default", async () => {
-    await act(async () => {
-      render(<ConnectionStatusBar pingIntervalMs={0} />);
-    });
+  // --------------------------------------------------
+  // RPC latency monitoring
+  // --------------------------------------------------
 
-    expect(screen.getByTestId("connection-status-bar")).toBeInTheDocument();
-    expect(screen.getByText("Wallet Disconnected")).toBeInTheDocument();
-  });
+  describe("RPC latency monitoring", () => {
+    it.each([
+      {
+        latencyMs: 180,
+        tier: "good",
+        color: "#16a34a",
+        label: "180ms",
+      },
+      {
+        latencyMs: 750,
+        tier: "medium",
+        color: "#ca8a04",
+        label: "750ms",
+      },
+      {
+        latencyMs: 2200,
+        tier: "slow",
+        color: "#dc2626",
+        label: "2200ms",
+      },
+    ])(
+      "displays $tier latency indicator for $latencyMs ms RPC response",
+      async ({ latencyMs, tier, color, label }) => {
+        const pingRpc = jest
+          .fn()
+          .mockResolvedValue(latencyMs);
 
-  it("renders connected wallet name, truncated address, and network pill", async () => {
-    mockUseWallet.mockReturnValue({
-      status: "connected",
-      connected: true,
-      publicKey: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
-      name: "freighter",
-      error: null,
-      isHardwareWallet: false,
-      connect: jest.fn(),
-      disconnect: jest.fn(),
-    });
+        render(
+          <ConnectionStatusBar
+            pingRpc={pingRpc}
+            pingIntervalMs={0}
+          />,
+        );
 
-    await act(async () => {
-      render(<ConnectionStatusBar pingIntervalMs={0} />);
-    });
+        const metric = await screen.findByTestId(
+          "latency-metric",
+        );
 
-    expect(screen.getByTestId("wallet-name")).toHaveTextContent("freighter");
-    expect(screen.getByTestId("wallet-address")).toHaveTextContent("GA5Z…KZVN");
-    expect(screen.getByTestId("network-pill")).toBeInTheDocument();
-  });
+        expect(metric).toHaveTextContent(label);
 
-  it("displays green latency dot when Soroban RPC response is under 500ms", async () => {
-    const pingRpc = jest.fn().mockResolvedValue(180);
+        const dot = screen.getByTestId("latency-dot");
 
-    await act(async () => {
-      render(<ConnectionStatusBar pingRpc={pingRpc} pingIntervalMs={0} />);
-    });
+        expect(dot).toHaveAttribute("data-tier", tier);
 
-    const dot = screen.getByTestId("latency-dot");
-    expect(dot).toHaveAttribute("data-tier", "good");
-    expect(dot).toHaveStyle({ backgroundColor: "#16a34a" });
-    expect(screen.getByTestId("latency-metric")).toHaveTextContent("180ms");
-  });
+        expect(dot).toHaveStyle({
+          backgroundColor: color,
+        });
 
-  it("displays yellow latency dot when Soroban RPC response is between 500ms and 1500ms", async () => {
-    const pingRpc = jest.fn().mockResolvedValue(750);
-
-    await act(async () => {
-      render(<ConnectionStatusBar pingRpc={pingRpc} pingIntervalMs={0} />);
-    });
-
-    const dot = screen.getByTestId("latency-dot");
-    expect(dot).toHaveAttribute("data-tier", "medium");
-    expect(dot).toHaveStyle({ backgroundColor: "#ca8a04" });
-    expect(screen.getByTestId("latency-metric")).toHaveTextContent("750ms");
-  });
-
-  it("displays red latency dot when Soroban RPC response is over 1500ms", async () => {
-    const pingRpc = jest.fn().mockResolvedValue(2200);
-
-    await act(async () => {
-      render(<ConnectionStatusBar pingRpc={pingRpc} pingIntervalMs={0} />);
-    });
-
-    const dot = screen.getByTestId("latency-dot");
-    expect(dot).toHaveAttribute("data-tier", "slow");
-    expect(dot).toHaveStyle({ backgroundColor: "#dc2626" });
-    expect(screen.getByTestId("latency-metric")).toHaveTextContent("2200ms");
-  });
-
-  it("gracefully handles RPC timeout and network errors", async () => {
-    const pingRpc = jest
-      .fn()
-      .mockRejectedValue(new Error("RPC Gateway Timeout"));
-
-    await act(async () => {
-      render(<ConnectionStatusBar pingRpc={pingRpc} pingIntervalMs={0} />);
-    });
-
-    const dot = screen.getByTestId("latency-dot");
-    expect(dot).toHaveAttribute("data-tier", "offline");
-    expect(dot).toHaveStyle({ backgroundColor: "#dc2626" });
-    expect(screen.getByTestId("latency-metric")).toHaveTextContent("Offline");
-    expect(screen.getByTestId("latency-container")).toHaveAttribute(
-      "title",
-      expect.stringContaining("RPC Gateway Timeout"),
+        expect(pingRpc).toHaveBeenCalledTimes(1);
+      },
     );
-  });
 
-  it("displays badge for wrong-network error state", async () => {
-    mockUseWallet.mockReturnValue({
-      status: "wrong-network",
-      connected: false,
-      publicKey: null,
-      name: "freighter",
-      error: new Error("Wallet connected to different network"),
-      isHardwareWallet: false,
-      connect: jest.fn(),
-      disconnect: jest.fn(),
+    it("gracefully handles RPC timeout and network errors", async () => {
+      const pingRpc = jest
+        .fn()
+        .mockRejectedValue(
+          new Error("RPC Gateway Timeout"),
+        );
+
+      render(
+        <ConnectionStatusBar
+          pingRpc={pingRpc}
+          pingIntervalMs={0}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("latency-metric"),
+        ).toHaveTextContent("Offline");
+      });
+
+      const dot = screen.getByTestId("latency-dot");
+
+      expect(dot).toHaveAttribute(
+        "data-tier",
+        "offline",
+      );
+
+      expect(dot).toHaveStyle({
+        backgroundColor: "#dc2626",
+      });
+
+      expect(
+        screen.getByTestId("latency-container"),
+      ).toHaveAttribute(
+        "title",
+        expect.stringContaining("RPC Gateway Timeout"),
+      );
     });
 
-    await act(async () => {
-      render(<ConnectionStatusBar pingIntervalMs={0} />);
-    });
+    it("handles non-Error rejection values without throwing", async () => {
+      const pingRpc = jest
+        .fn()
+        .mockRejectedValue("socket hang up");
 
-    expect(screen.getByTestId("wallet-error-badge")).toHaveTextContent(
-      "Network Mismatch",
-    );
+      render(
+        <ConnectionStatusBar
+          pingRpc={pingRpc}
+          pingIntervalMs={0}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("latency-metric"),
+        ).toHaveTextContent("Offline");
+      });
+
+      expect(
+        screen.getByTestId("latency-dot"),
+      ).toHaveAttribute("data-tier", "offline");
+
+      expect(pingRpc).toHaveBeenCalledTimes(1);
+    });
   });
 });
