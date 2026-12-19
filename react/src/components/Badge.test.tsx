@@ -5,28 +5,27 @@ import { render, screen, fireEvent } from '@testing-library/react';
 
 import { Badge } from './Badge';
 
+const VARIANTS = ['default', 'primary', 'success', 'warning', 'danger', 'info'] as const;
+const SIZES = ['sm', 'md', 'lg'] as const;
+
 describe('Badge', () => {
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
   it('renders children', () => {
     render(<Badge>New</Badge>);
     expect(screen.getByText('New')).toBeInTheDocument();
   });
 
-  it('renders with all variants', () => {
-    const variants = ['default', 'primary', 'success', 'warning', 'danger', 'info'] as const;
-    for (const variant of variants) {
-      const { unmount } = render(<Badge variant={variant}>{variant}</Badge>);
-      expect(screen.getByText(variant)).toBeInTheDocument();
-      unmount();
-    }
+  it.each(VARIANTS)('renders with "%s" variant', (variant) => {
+    render(<Badge variant={variant}>{variant}</Badge>);
+    expect(screen.getByText(variant)).toBeInTheDocument();
   });
 
-  it('renders with all sizes', () => {
-    const sizes = ['sm', 'md', 'lg'] as const;
-    for (const size of sizes) {
-      const { unmount } = render(<Badge size={size}>{size}</Badge>);
-      expect(screen.getByText(size)).toBeInTheDocument();
-      unmount();
-    }
+  it.each(SIZES)('renders with "%s" size', (size) => {
+    render(<Badge size={size}>{size}</Badge>);
+    expect(screen.getByText(size)).toBeInTheDocument();
   });
 
   it('is not interactive by default', () => {
@@ -40,6 +39,7 @@ describe('Badge', () => {
     const onClick = jest.fn();
     render(<Badge onClick={onClick}>clickable</Badge>);
     const badge = screen.getByRole('button');
+
     expect(badge).toHaveAttribute('tabindex', '0');
     fireEvent.click(badge);
     expect(onClick).toHaveBeenCalledTimes(1);
@@ -53,7 +53,13 @@ describe('Badge', () => {
     fireEvent.keyDown(badge, { key: 'Enter' });
     expect(onClick).toHaveBeenCalledTimes(1);
 
-    fireEvent.keyDown(badge, { key: ' ' });
+    const spaceEvent = new KeyboardEvent('keydown', {
+      key: ' ',
+      bubbles: true,
+      cancelable: true,
+    });
+    badge.dispatchEvent(spaceEvent);
+    expect(spaceEvent.defaultPrevented).toBe(true);
     expect(onClick).toHaveBeenCalledTimes(2);
   });
 
@@ -66,9 +72,27 @@ describe('Badge', () => {
       </Badge>,
     );
     const badge = screen.getByRole('button');
+
     fireEvent.keyDown(badge, { key: 'Enter' });
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(onKeyDown).toHaveBeenCalledTimes(1);
+  });
+
+  it('respects consumer preventDefault on keyDown without double-firing', () => {
+    const onClick = jest.fn();
+    const onKeyDown = jest.fn((e: React.KeyboardEvent<HTMLSpanElement>) => {
+      e.preventDefault();
+    });
+    render(
+      <Badge onClick={onClick} onKeyDown={onKeyDown}>
+        guarded
+      </Badge>,
+    );
+    const badge = screen.getByRole('button');
+
+    fireEvent.keyDown(badge, { key: 'Enter' });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+    expect(onClick).not.toHaveBeenCalled();
   });
 
   it('forwards standard span props and a ref', () => {
@@ -92,11 +116,18 @@ describe('Badge', () => {
     expect(badge).toHaveAttribute('tabindex', '-1');
   });
 
-  it('does not prevent default for non-activation keys', () => {
+  it('does not trigger onClick or preventDefault for non-activation keys', () => {
     const onClick = jest.fn();
     render(<Badge onClick={onClick}>key</Badge>);
     const badge = screen.getByRole('button');
-    fireEvent.keyDown(badge, { key: 'Escape' });
+
+    const escapeEvent = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    });
+    badge.dispatchEvent(escapeEvent);
+    expect(escapeEvent.defaultPrevented).toBe(false);
     expect(onClick).not.toHaveBeenCalled();
   });
 });

@@ -6,7 +6,11 @@ export const MAX_WEBHOOK_ATTEMPTS = 5;
 export const WEBHOOK_BACKOFF_BASE_MS = 30_000;
 const BATCH_SIZE = 50;
 
-export type WebhookSender = (url: string, body: string) => Promise<Response>;
+export type WebhookSender = (
+  url: string,
+  body: string,
+  eventType: string,
+) => Promise<Response>;
 
 export class WebhookHttpError extends Error {
   constructor(readonly status: number) {
@@ -87,7 +91,11 @@ export async function processDueWebhookDeliveries(
   await Promise.allSettled(
     due.map(async (delivery) => {
       try {
-        const response = await send(delivery.webhook.url, delivery.payload);
+        const response = await send(
+          delivery.webhook.url,
+          delivery.payload,
+          delivery.eventType,
+        );
         if (!response.ok) throw new WebhookHttpError(response.status);
       } catch (error: unknown) {
         const state = outcome(delivery.attempts + 1, error, now);

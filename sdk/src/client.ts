@@ -2105,7 +2105,7 @@ export class bcForgeClient {
 
   /**
    * Queries split contract invoice details by invoice ID.
-   *
+   
    * @param invoiceId - Unique invoice numeric identifier
    * @param splitContractId - Optional split contract ID override
    * @returns Invoice record with recipients or null if not found
@@ -2230,6 +2230,7 @@ export class bcForgeClient {
    * failures may be retried; delay grows as baseDelay * 2^(retry index).
    * The base delay can be set to 0 to make tests deterministic and fast.
    */
+  private async withRetry<T>(fn: () => Promise<T>, attempts: number = this.maxRetryAttempts): Promise<T> {
   private async withRetry<T>(
     fn: () => Promise<T>,
     attempts: number = this.maxRetryAttempts,

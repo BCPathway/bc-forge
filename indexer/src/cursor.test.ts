@@ -154,8 +154,40 @@ test("parent hash mismatch triggers a rewind even when a cursor hash is unchange
   );
 });
 
+test("matching chain performs no deletions or cursor rewrites", async () => {
+  const persisted: LedgerCoordinate[] = [
+    { ledger: 1, hash: "hash-1", parentHash: "genesis" },
+    { ledger: 2, hash: "hash-2", parentHash: "hash-1" },
+  ];
+  const fake = makeFakeDatabase(persisted);
+  const rpc = {
+    getLedgers: async () => ({ ledgers: persisted.map(remoteLedger) }),
+  };
+
+  const rewindTo = await reconcileLedgerCursor(fake.db as never, rpc as never, {
+    ledger: 2,
+    hash: "hash-2",
+    parentHash: "hash-1",
+  });
+
+  assert.equal(rewindTo, 2);
+  assert.deepEqual(fake.deletions, []);
+  assert.equal(fake.updatedCursor(), undefined);
+});
+
 test("continuous-chain validation rejects sequence gaps and parent hash mismatches", () => {
   const previous = { ledger: 7, hash: "hash-7", parentHash: "hash-6" };
+  assert.equal(hasContinuousParentChain([], previous), true);
+  assert.equal(
+    hasContinuousParentChain(
+      [
+        { ledger: 8, hash: "hash-8", parentHash: "hash-7" },
+        { ledger: 10, hash: "hash-10", parentHash: "hash-8" },
+      ],
+      previous,
+    ),
+    false,
+  );
   assert.equal(
     hasContinuousParentChain(
       [{ ledger: 8, hash: "hash-8", parentHash: "hash-7" }],

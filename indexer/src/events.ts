@@ -32,10 +32,44 @@ type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
+const MAX_WEBHOOK_ATTEMPTS = 2;
+const WEBHOOK_TIMEOUT_MS = 10_000;
+const DEFAULT_RETRY_DELAY_MS = 100;
+
 const eventBus = new EventEmitter();
 eventBus.setMaxListeners(0);
 
 let webhookFetch: FetchLike = globalThis.fetch.bind(globalThis);
+const pendingDeliveries = new Set<Promise<void>>();
+
+function formatError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function getRetryDelayMs(): number {
+  const raw = process.env.WEBHOOK_RETRY_DELAY_MS;
+  if (!raw) return DEFAULT_RETRY_DELAY_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_RETRY_DELAY_MS;
+}
+
+function delay(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  // Keep this timer referenced: an awaited delivery must reach its retry.
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isValidWebhookUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Subscribe to newly persisted indexer events.
@@ -53,12 +87,19 @@ export function subscribeIndexerEvents(
 }
 
 /** POST one serialized event to a webhook URL. */
-export function postWebhook(url: string, body: string): Promise<Response> {
+export function postWebhook(
+  url: string,
+  body: string,
+  eventType: string,
+): Promise<Response> {
   return webhookFetch(url, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      "x-indexer-event": eventType,
+    },
     body,
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
   });
 }
 
@@ -70,15 +111,27 @@ async function deliverWebhook(
   target: WebhookTarget,
   event: IndexerEvent,
 ): Promise<void> {
-  let lastError: unknown;
+  if (!isValidWebhookUrl(target.url)) {
+    logger.error("skipping webhook delivery for invalid URL", {
+      webhookId: target.id,
+      eventType: event.type,
+    });
+    return;
+  }
 
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
+  let lastError: unknown;
+  const payload = JSON.stringify(event);
+
+  for (let attempt = 1; attempt <= MAX_WEBHOOK_ATTEMPTS; attempt += 1) {
     try {
-      const response = await postWebhook(target.url, JSON.stringify(event));
+      const response = await postWebhook(target.url, payload, event.type);
 
       if (!response.ok) {
+        void response.body?.cancel().catch(() => undefined);
         throw new WebhookHttpError(response.status);
       }
+
+      void response.body?.cancel().catch(() => undefined);
 
       if (attempt > 1) {
         logger.info("webhook delivery recovered after retry", {
@@ -93,23 +146,27 @@ async function deliverWebhook(
         webhookId: target.id,
         eventType: event.type,
         attempt,
-        error,
+        error: formatError(error),
       });
+
+      if (attempt < MAX_WEBHOOK_ATTEMPTS) {
+        await delay(getRetryDelayMs());
+      }
     }
   }
 
   logger.error("webhook delivery failed after retry", {
     webhookId: target.id,
     eventType: event.type,
-    error: lastError,
+    error: formatError(lastError),
   });
 
   try {
     await enqueueFailedDelivery(
       target.id,
       event.type,
-      JSON.stringify(event),
-      2,
+      payload,
+      MAX_WEBHOOK_ATTEMPTS,
       lastError,
     );
   } catch (error: unknown) {
@@ -134,6 +191,8 @@ export async function deliverIndexerEventToWebhooks(
     select: { id: true, url: true },
   })) as WebhookTarget[];
 
+  if (targets.length === 0) return;
+
   await Promise.allSettled(
     targets.map((target) => deliverWebhook(target, event)),
   );
@@ -149,15 +208,26 @@ export async function deliverIndexerEventToWebhooks(
 export function publishIndexerEvent(event: IndexerEvent): void {
   eventBus.emit("event", event);
 
-  void deliverIndexerEventToWebhooks(event).catch((error: unknown) => {
-    logger.error("failed to load or deliver registered webhooks", {
-      eventType: event.type,
-      error,
+  const delivery = deliverIndexerEventToWebhooks(event)
+    .catch((error: unknown) => {
+      logger.error("failed to load or deliver registered webhooks", {
+        eventType: event.type,
+        error: formatError(error),
+      });
+    })
+    .finally(() => {
+      pendingDeliveries.delete(delivery);
     });
-  });
+
+  pendingDeliveries.add(delivery);
 }
 
 /** Test-only hook for deterministic webhook delivery tests. */
 export function setWebhookFetchForTests(fetchImpl?: FetchLike): void {
   webhookFetch = fetchImpl ?? globalThis.fetch.bind(globalThis);
+}
+
+/** Test-only helper to await any detached webhook deliveries started by publishIndexerEvent. */
+export async function flushWebhookDeliveriesForTests(): Promise<void> {
+  await Promise.allSettled([...pendingDeliveries]);
 }

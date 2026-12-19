@@ -3,11 +3,18 @@ import type { rpc as SorobanRpc } from "@stellar/stellar-sdk";
 import { fromBigInt, toBigInt } from "./ledger";
 
 export const REORG_LOOKBACK_LEDGERS = 1000;
+const SINGLETON_CURSOR_ID = 1;
 
 export interface LedgerCoordinate {
   ledger: number;
   hash: string;
   parentHash: string;
+}
+
+export interface LedgerCursorState {
+  ledger: number;
+  hash: string | null;
+  parentHash: string | null;
 }
 
 type LedgerRpc = Pick<SorobanRpc.Server, "getLedgers">;
@@ -81,7 +88,11 @@ export function toLedgerCoordinate(
   return {
     ledger: ledger.sequence,
     hash: ledger.hash,
-    parentHash: ledger.headerXdr.header().previousLedgerHash().toString("hex"),
+    parentHash: ledger.headerXdr
+      .header()
+      .previousLedgerHash()
+      .toString('hex')
+      .toLowerCase(),
   };
 }
 
@@ -99,6 +110,16 @@ export function hasContinuousParentChain(
     }
     parent = ledger;
   }
+  return true;
+}
+
+function coordinatesMatch(
+  left: Pick<LedgerCoordinate, 'hash' | 'parentHash'>,
+  right: Pick<LedgerCoordinate, 'hash' | 'parentHash'>,
+  checkParent = true,
+): boolean {
+  if (left.hash !== right.hash) return false;
+  if (checkParent && left.parentHash !== right.parentHash) return false;
   return true;
 }
 
@@ -128,7 +149,7 @@ export async function seedLedgerCheckpoints(
       skipDuplicates: true,
     }),
     prisma.lastIndexedLedger.update({
-      where: { id: 1 },
+      where: { id: SINGLETON_CURSOR_ID },
       data: {
         hash: cursorCoordinate.hash,
         parentHash: cursorCoordinate.parentHash,
@@ -141,7 +162,7 @@ export async function seedLedgerCheckpoints(
 export async function reconcileLedgerCursor(
   prisma: PrismaClient,
   rpc: LedgerRpc,
-  cursor: { ledger: number; hash: string | null; parentHash: string | null },
+  cursor: LedgerCursorState,
 ): Promise<number> {
   if (cursor.ledger <= 0) return cursor.ledger;
 
@@ -155,19 +176,23 @@ export async function reconcileLedgerCursor(
   ]);
   // An empty answer says nothing about a fork; never roll back on it.
   if (remote.length === 0) return cursor.ledger;
+
   const remoteBySequence = new Map(
-    remote.map((ledger) => [ledger.sequence, ledger]),
+    remote.map((ledger) => [ledger.sequence, toLedgerCoordinate(ledger)]),
   );
 
   let commonCheckpoint: IndexedLedger | LedgerCoordinate | null = null;
   let mismatchFound = false;
+
   for (const checkpoint of persisted) {
-    const current = remoteBySequence.get(checkpoint.ledger);
-    const remoteCoordinate = current ? toLedgerCoordinate(current) : null;
+    const remoteCoord = remoteBySequence.get(checkpoint.ledger);
+    if (!remoteCoord || !coordinatesMatch(remoteCoord, checkpoint)) {
+      mismatchFound = true;
+      break;
+    }
     if (
-      !remoteCoordinate ||
-      remoteCoordinate.hash !== checkpoint.hash ||
-      remoteCoordinate.parentHash !== checkpoint.parentHash
+      commonCheckpoint &&
+      checkpoint.parentHash !== commonCheckpoint.hash
     ) {
       mismatchFound = true;
       break;
@@ -175,40 +200,27 @@ export async function reconcileLedgerCursor(
     commonCheckpoint = checkpoint;
   }
 
-  if (
-    persisted.length &&
-    persisted[persisted.length - 1]?.ledger !== cursor.ledger
-  ) {
-    const currentCursor = remoteBySequence.get(cursor.ledger);
-    const remoteCoordinate = currentCursor
-      ? toLedgerCoordinate(currentCursor)
-      : null;
-    if (
-      cursor.hash &&
-      (!remoteCoordinate ||
-        remoteCoordinate.hash !== cursor.hash ||
-        (cursor.parentHash !== null &&
-          remoteCoordinate.parentHash !== cursor.parentHash))
-    ) {
+  const lastPersisted = persisted[persisted.length - 1];
+  if (lastPersisted && lastPersisted.ledger !== cursor.ledger && cursor.hash) {
+    const remoteCursor = remoteBySequence.get(cursor.ledger);
+    const parentMatches =
+      cursor.parentHash === null ||
+      remoteCursor?.parentHash === cursor.parentHash;
+    if (!remoteCursor || remoteCursor.hash !== cursor.hash || !parentMatches) {
       mismatchFound = true;
     }
   }
 
-  if (!persisted.length && cursor.hash) {
-    const currentCursor = remoteBySequence.get(cursor.ledger);
-    const remoteCoordinate = currentCursor
-      ? toLedgerCoordinate(currentCursor)
-      : null;
-    if (
-      !remoteCoordinate ||
-      remoteCoordinate.hash !== cursor.hash ||
-      (cursor.parentHash !== null &&
-        remoteCoordinate.parentHash !== cursor.parentHash)
-    ) {
+  if (persisted.length === 0 && cursor.hash) {
+    const remoteCursor = remoteBySequence.get(cursor.ledger);
+    const parentMatches =
+      cursor.parentHash === null ||
+      remoteCursor?.parentHash === cursor.parentHash;
+    if (!remoteCursor || remoteCursor.hash !== cursor.hash || !parentMatches) {
       mismatchFound = true;
       const previous = remoteBySequence.get(cursor.ledger - 1);
-      if (previous?.hash === cursor.parentHash) {
-        commonCheckpoint = toLedgerCoordinate(previous);
+      if (previous && cursor.parentHash && previous.hash === cursor.parentHash) {
+        commonCheckpoint = previous;
       }
     }
   }
@@ -216,7 +228,7 @@ export async function reconcileLedgerCursor(
   if (!mismatchFound) return cursor.ledger;
 
   const rewindLedger = commonCheckpoint?.ledger ?? 0;
-  const update = commonCheckpoint
+  const update: LedgerCursorState = commonCheckpoint
     ? {
         ledger: rewindLedger,
         hash: commonCheckpoint.hash,
@@ -263,9 +275,9 @@ export async function reconcileLedgerCursor(
       }
       await rebuildHolders(tx, holders);
       await tx.lastIndexedLedger.upsert({
-        where: { id: 1 },
+        where: { id: SINGLETON_CURSOR_ID },
         update,
-        create: { id: 1, ...update },
+        create: { id: SINGLETON_CURSOR_ID, ...update },
       });
     },
     { timeout: 60_000 },
