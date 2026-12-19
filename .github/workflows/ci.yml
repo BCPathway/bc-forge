@@ -79,6 +79,9 @@ jobs:
       - name: Lint Soroban public functions for TTL extension and panic guidelines (#959)
         run: python3 scripts/check_soroban_ttl_and_panic.py
 
+      - name: Test Soroban TTL and panic lint
+        run: python3 -m unittest scripts/test_check_soroban_ttl_and_panic.py
+
       - name: Run multi-sig tests
         if: github.event_name == 'pull_request'
         run: cargo test -p bc-forge-admin
