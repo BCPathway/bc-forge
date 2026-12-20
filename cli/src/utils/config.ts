@@ -84,8 +84,10 @@ export function getFileConfig(): BcForgeConfig | undefined {
   return undefined;
 }
 
-export function getClientConfig(overrides: NetworkOverrides = {}) {
-  const fileCfg = getFileConfig();
+export function getClientConfig(
+  overrides: NetworkOverrides = {},
+  fileCfg: BcForgeConfig | null = getFileConfig() ?? null,
+) {
   const hasExplicitNetwork = Boolean(overrides.network?.trim());
   const rpcFromEnvFile =
     process.env.RPC_URL || fileCfg?.rpcUrl || storedConfig.rpcUrl;

@@ -17,6 +17,7 @@ CLI deployment orchestrator and management toolkit for **bc-forge** Soroban smar
   - [Shell completions](#shell-completions)
   - [`init`](#init)
   - [`check-status`](#check-status)
+  - [`rbac`, `vesting`, and `split`](#rbac-vesting-and-split)
   - [`upgrade`](#upgrade)
   - [`multisig`](#multisig)
   - [`verify-hash`](#verify-hash)
@@ -256,6 +257,52 @@ bc-forge check-status --config ./config.example.json
 - `invalid`: Misconfigured contract ID or footprint generation error.
 
 ---
+
+### `rbac`, `vesting`, and `split`
+
+These commands use `contracts.admin.contractId`, `contracts.vesting.contractId`,
+and `contracts.split.contractId` from the current directory's `.bc-forge.json`.
+If no admin contract ID is configured, RBAC uses `contracts.token.contractId`.
+Use `--contract-id` to override the appropriate entry. Explicit `--network`
+and `--rpc-url` flags can be set on the root command or on the action. Make sure
+contract IDs match the selected network.
+
+```bash
+bc-forge rbac grant Minter "$ACCOUNT"
+bc-forge rbac revoke Minter "$ACCOUNT"
+bc-forge rbac has-role Minter "$ACCOUNT"
+bc-forge rbac list "$ACCOUNT"
+
+bc-forge vesting create --beneficiary "$ACCOUNT" --amount 1000 --cliff 10 --duration 100 --revocable
+bc-forge vesting info --beneficiary "$ACCOUNT"
+bc-forge vesting claim --beneficiary "$ACCOUNT"
+bc-forge vesting revoke --schedule-id 42
+
+bc-forge split create --recipients-file recipients.json
+bc-forge split release --invoice-id "$INVOICE_ID"
+bc-forge split retry-failed --invoice-id "$INVOICE_ID" --recipient "$ACCOUNT"
+bc-forge split info --invoice-id "$INVOICE_ID"
+```
+
+Writes submit transactions signed with `STELLAR_SECRET_KEY` or the explicit
+`--source` flag (`--secret-key` also works for RBAC writes). Prefer the
+environment variable to avoid exposing the key in shell history. A vesting
+claim must be signed by the beneficiary; other writes require the contract's
+administrative permissions. Reads do not require a signing key. RBAC role names
+are case-insensitive: `SuperAdmin`, `Admin`, `Minter`, `Pauser`, and `Compliance`.
+`FeeAdmin` is not an on-chain role.
+
+The recipients file is a JSON array, or an object with a `recipients` array.
+Each recipient has `to` (or `address`), a Stellar G-address, and a positive
+`amount` in token base units. Use decimal strings for amounts larger than
+JavaScript's safe integer range. Token ID precedence is `--token`,
+`contracts.split.tokenContractId`, then `contracts.token.contractId`. Creating
+an invoice does not fund it: the split contract needs the applicable token
+balance before release. Check invoice status after a release because the
+transaction may succeed with only some recipients paid.
+
+Successful commands print JSON. Large integer values such as invoice IDs and
+token amounts are printed as decimal strings.
 
 ### `upgrade`
 
