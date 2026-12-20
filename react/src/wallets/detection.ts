@@ -9,34 +9,38 @@
  * no browser API is touched unless {@link isBrowser} says it exists, so the
  * module is safe to import during server-side rendering.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { WalletName } from "../context";
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { WalletName } from '../context';
 
 /** Wallets offered by this package, in the order the UI renders them. */
-export const WALLET_NAMES: readonly WalletName[] = ["freighter", "albedo"];
+export const WALLET_NAMES: readonly WalletName[] = ['freighter', 'albedo'];
 
 /** Display label for each supported wallet. */
 export const WALLET_LABELS: Readonly<Record<WalletName, string>> = {
-  freighter: "Freighter",
-  albedo: "Albedo",
+  freighter: 'Freighter',
+  albedo: 'Albedo',
 };
 
 /** Where a visitor is sent to install Freighter (#1169). */
-export const FREIGHTER_INSTALL_URL = "https://www.freighter.app/";
+export const FREIGHTER_INSTALL_URL = 'https://www.freighter.app/';
 
 /** Where a visitor is sent to open Albedo in a new tab (#1170). */
-export const ALBEDO_INSTALL_URL = "https://albedo.link/";
+export const ALBEDO_INSTALL_URL = 'https://albedo.link/';
 
 /** Extension download page; Albedo ships no extension of its own. */
-export const ALBEDO_EXTENSION_URL = "https://albedo.link/";
+export const ALBEDO_EXTENSION_URL = 'https://albedo.link/';
 
 /** CDN build of `@albedo-link/intent`, injected on demand (#1170). */
-export const ALBEDO_SCRIPT_URL = "https://albedo.link/intent";
+export const ALBEDO_SCRIPT_URL =
+  'https://cdn.jsdelivr.net/npm/@albedo-link/intent@0.13.0/lib/albedo.intent.js';
+const ALBEDO_SCRIPT_INTEGRITY =
+  'sha384-MoOxg+oiO2zk7uG3/ExUMvrSZvpbT7xb3Z1sJ4Ofs2SHsqtx6hyGUd5dOu9jGQMO';
+const LEGACY_ALBEDO_SCRIPT_URL = 'https://albedo.link/intent';
 
 /** How long {@link loadAlbedoScript} waits for the CDN script. @default 10000 */
 export const ALBEDO_SCRIPT_TIMEOUT_MS = 10_000;
 
-/** How long the bundled Albedo script waits before self-initialising (#1170). */
+/** @deprecated Timeout used by the legacy Albedo endpoint, not the pinned bundle. */
 export const ALBEDO_INTENT_TIMEOUT_MS = 10_000;
 
 /** Delay between probes of the `albedo` global after the script loads. */
@@ -46,29 +50,25 @@ export const ALBEDO_POLL_INTERVAL_MS = 50;
 export const FREIGHTER_READY_TIMEOUT_MS = 1_000;
 
 /** `data-bc-forge` attribute identifying a script this module injected. */
-export const ALBEDO_SCRIPT_ID = "bc-forge-albedo-intent";
+export const ALBEDO_SCRIPT_ID = 'bc-forge-albedo-intent';
 
 /** One or more calls the Freighter extension may expose to prove it is alive. */
 type FreighterProbeMethod =
-  | "getPublicKey"
-  | "signTransaction"
-  | "getNetwork"
-  | "getNetworkDetails"
-  | "enable";
+  'getPublicKey' | 'signTransaction' | 'getNetwork' | 'getNetworkDetails' | 'enable';
 
 const FREIGHTER_PROBE_METHODS: readonly FreighterProbeMethod[] = [
-  "getPublicKey",
-  "signTransaction",
-  "getNetwork",
-  "getNetworkDetails",
-  "enable",
+  'getPublicKey',
+  'signTransaction',
+  'getNetwork',
+  'getNetworkDetails',
+  'enable',
 ];
 
 const ALBEDO_PROBE_METHODS: readonly (keyof AlbedoIntentApi)[] = [
-  "publicKey",
-  "signTransaction",
-  "signTx",
-  "tx",
+  'publicKey',
+  'signTransaction',
+  'signTx',
+  'tx',
 ];
 
 /**
@@ -78,10 +78,7 @@ const ALBEDO_PROBE_METHODS: readonly (keyof AlbedoIntentApi)[] = [
  */
 export interface FreighterExtensionApi {
   getPublicKey?: () => Promise<string | undefined>;
-  signTransaction?: (
-    xdr: string,
-    options?: { networkPassphrase?: string },
-  ) => Promise<unknown>;
+  signTransaction?: (xdr: string, options?: { networkPassphrase?: string }) => Promise<unknown>;
   getNetwork?: () => Promise<unknown>;
   getNetworkDetails?: () => Promise<unknown>;
   enable?: () => Promise<unknown>;
@@ -90,10 +87,7 @@ export interface FreighterExtensionApi {
 /** Minimal shape of the `window.albedo` API this module probes. */
 export interface AlbedoIntentApi {
   publicKey?: () => Promise<unknown>;
-  signTransaction?: (
-    xdr: string,
-    options?: { network?: string },
-  ) => Promise<unknown>;
+  signTransaction?: (xdr: string, options?: { network?: string }) => Promise<unknown>;
   signTx?: (xdr: string, options?: { network?: string }) => Promise<unknown>;
   tx?: (options: { xdr: string; network?: string }) => Promise<unknown>;
 }
@@ -149,7 +143,7 @@ export interface AlbedoLoadResult {
  * module under Node (SSR, a plain unit test) neither throws nor reads globals.
  */
 export function isBrowser(): boolean {
-  return typeof window !== "undefined" && typeof document !== "undefined";
+  return typeof window !== 'undefined' && typeof document !== 'undefined';
 }
 
 // ─── Storage primitives (#1172) ─────────────────────────────────────────────
@@ -160,7 +154,7 @@ const memoryStore = new Map<string, string>();
 let cachedStorage: Storage | null = null;
 
 /** Scratch key used to find out whether `localStorage` can be written to. */
-const STORAGE_PROBE_KEY = "bc-forge:storage-probe";
+const STORAGE_PROBE_KEY = 'bc-forge:storage-probe';
 
 /**
  * The usable `localStorage`, or `null`.
@@ -176,7 +170,7 @@ export function getLocalStorage(): Storage | null {
   if (!isBrowser()) return null;
   try {
     const storage = window.localStorage;
-    storage.setItem(STORAGE_PROBE_KEY, "1");
+    storage.setItem(STORAGE_PROBE_KEY, '1');
     storage.removeItem(STORAGE_PROBE_KEY);
     cachedStorage = storage;
   } catch {
@@ -267,10 +261,7 @@ export function removeStoredValue(key: string): void {
  * A `storage` event with `key === null` is `localStorage.clear()` and is
  * treated as a change to every watched key.
  */
-export function subscribeToStoredKeys(
-  keys: readonly string[],
-  listener: () => void,
-): () => void {
+export function subscribeToStoredKeys(keys: readonly string[], listener: () => void): () => void {
   const watched = new Set(keys);
   const handleStorage = (event: StorageEvent) => {
     if (event.key !== null && !watched.has(event.key)) return;
@@ -278,11 +269,11 @@ export function subscribeToStoredKeys(
   };
 
   storageSubscribers.add(listener);
-  if (isBrowser()) window.addEventListener("storage", handleStorage);
+  if (isBrowser()) window.addEventListener('storage', handleStorage);
 
   return () => {
     storageSubscribers.delete(listener);
-    if (isBrowser()) window.removeEventListener("storage", handleStorage);
+    if (isBrowser()) window.removeEventListener('storage', handleStorage);
   };
 }
 
@@ -297,7 +288,7 @@ function getAlbedoGlobal(): unknown {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+  return typeof value === 'object' && value !== null;
 }
 
 /**
@@ -309,19 +300,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * link instead of letting the adapter fail later.
  */
 function isUsableFreighter(value: unknown): boolean {
-  if (typeof value === "function") return true;
+  if (typeof value === 'function') return true;
   if (!isRecord(value)) return false;
-  return FREIGHTER_PROBE_METHODS.some(
-    (method) => typeof value[method] === "function",
-  );
+  return FREIGHTER_PROBE_METHODS.some((method) => typeof value[method] === 'function');
 }
 
 /** Whether `value` exposes at least one callable Albedo intent method. */
 function isUsableAlbedo(value: unknown): boolean {
   if (!isRecord(value)) return false;
-  return ALBEDO_PROBE_METHODS.some(
-    (method) => typeof value[method] === "function",
-  );
+  return ALBEDO_PROBE_METHODS.some((method) => typeof value[method] === 'function');
 }
 
 /**
@@ -341,26 +328,35 @@ export function isFreighterInstalled(): boolean {
  * script has not been loaded.
  */
 export function isAlbedoAvailable(): boolean {
-  return isUsableAlbedo(getAlbedoGlobal());
+  return isUsableAlbedo(getAlbedoGlobal()) && getAlbedoScriptTags().every(isPinnedAlbedoScript);
 }
 
 /** The `@albedo-link/intent` script tags this page has, ours or the app's. */
 function getAlbedoScriptTags(): HTMLScriptElement[] {
   if (!isBrowser()) return [];
-  return Array.from(document.querySelectorAll("script")).filter((tag) => {
-    const src = tag.getAttribute("src") ?? "";
-    return (
-      tag.getAttribute("data-bc-forge") === ALBEDO_SCRIPT_ID ||
-      src === ALBEDO_SCRIPT_URL
-    );
-  });
+  return Array.from(document.querySelectorAll('script')).filter(
+    (tag) =>
+      tag.getAttribute('data-bc-forge') === ALBEDO_SCRIPT_ID ||
+      tag.src === ALBEDO_SCRIPT_URL ||
+      tag.src === LEGACY_ALBEDO_SCRIPT_URL,
+  );
+}
+
+function isPinnedAlbedoScript(tag: HTMLScriptElement): boolean {
+  return (
+    tag.src === ALBEDO_SCRIPT_URL &&
+    tag.getAttribute('integrity') === ALBEDO_SCRIPT_INTEGRITY &&
+    tag.crossOrigin === 'anonymous'
+  );
 }
 
 /** Ids of injected Albedo scripts this page marked as failed. */
 function getFailedAlbedoScriptIds(): string[] {
   return getAlbedoScriptTags()
-    .filter((tag) => tag.getAttribute("data-bc-forge-failed") === "true")
-    .map((tag) => tag.getAttribute("data-bc-forge") ?? ALBEDO_SCRIPT_ID);
+    .filter(
+      (tag) => !isPinnedAlbedoScript(tag) || tag.getAttribute('data-bc-forge-failed') === 'true',
+    )
+    .map((tag) => tag.getAttribute('data-bc-forge') ?? ALBEDO_SCRIPT_ID);
 }
 
 /** Options for {@link whenFreighterReady}. */
@@ -386,9 +382,7 @@ export interface WhenFreighterReadyOptions {
  * the extension is missing. This polls for a bounded time and never rejects, so
  * callers can `await` it from an effect without a `try`/`catch`.
  */
-export function whenFreighterReady(
-  options: WhenFreighterReadyOptions = {},
-): Promise<boolean> {
+export function whenFreighterReady(options: WhenFreighterReadyOptions = {}): Promise<boolean> {
   const {
     timeoutMs = FREIGHTER_READY_TIMEOUT_MS,
     intervalMs = FREIGHTER_READY_TIMEOUT_MS,
@@ -410,11 +404,11 @@ export function whenFreighterReady(
       if (settled) return;
       settled = true;
       if (timer !== undefined) clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+      signal?.removeEventListener('abort', onAbort);
       resolve(ready);
     }
 
-    signal?.addEventListener("abort", onAbort);
+    signal?.addEventListener('abort', onAbort);
 
     const poll = () => {
       if (settled) return;
@@ -437,20 +431,16 @@ export function whenFreighterReady(
 
 // ─── Albedo intent script (#1170) ───────────────────────────────────────────
 
-function createAlbedoScript(timeoutMs: number): HTMLScriptElement {
-  const script = document.createElement("script");
+function createAlbedoScript(): HTMLScriptElement {
+  const script = document.createElement('script');
+  script.setAttribute('integrity', ALBEDO_SCRIPT_INTEGRITY);
+  script.crossOrigin = 'anonymous';
   script.src = ALBEDO_SCRIPT_URL;
   script.async = true;
   script.defer = true;
   // The intent script is third-party code: do not leak the page URL to the CDN.
-  script.referrerPolicy = "no-referrer";
-  script.setAttribute("data-bc-forge", ALBEDO_SCRIPT_ID);
-  // Small bump over our own budget so the script's own self-initialise timeout
-  // runs out after ours and its global is always there when we check.
-  script.setAttribute(
-    "data-albedo-intent",
-    `timeoutMs=${timeoutMs + ALBEDO_INTENT_TIMEOUT_MS}`,
-  );
+  script.referrerPolicy = 'no-referrer';
+  script.setAttribute('data-bc-forge', ALBEDO_SCRIPT_ID);
   return script;
 }
 
@@ -464,22 +454,20 @@ let albedoLoad: Promise<AlbedoLoadResult> | null = null;
  * included the intent script. Loading it lazily here keeps
  * `@albedo-link/intent` out of `package.json` and out of the initial bundle.
  *
- * Concurrent calls share a single in-flight promise, a tag already in the
- * document is adopted rather than duplicated, and every failure path resolves
+ * Concurrent calls share a single in-flight promise. An existing tag is
+ * adopted only if it matches the URL and integrity policy. Each failure resolves
  * with `available: false` plus a `reason` worded for the user — the function
  * never rejects, so a blocked CDN degrades to "Albedo unavailable" instead of an
  * unhandled rejection. A failed tag records `data-bc-forge-failed`, so later
  * calls report the failure immediately instead of retrying the network on every
  * render.
  */
-export function loadAlbedoScript(
-  options: { timeoutMs?: number } = {},
-): Promise<AlbedoLoadResult> {
+export function loadAlbedoScript(options: { timeoutMs?: number } = {}): Promise<AlbedoLoadResult> {
   if (albedoLoad) return albedoLoad;
   if (!isBrowser()) {
     return Promise.resolve({
       available: false,
-      reason: "Albedo is only available in a browser.",
+      reason: 'Albedo is only available in a browser.',
     });
   }
   if (isAlbedoAvailable()) {
@@ -487,14 +475,16 @@ export function loadAlbedoScript(
   }
 
   const timeoutMs = options.timeoutMs ?? ALBEDO_SCRIPT_TIMEOUT_MS;
-  const [failedTag] = getFailedAlbedoScriptIds();
-  const existing = failedTag
-    ? undefined
-    : getAlbedoScriptTags().find(
-        (tag) => tag.getAttribute("data-bc-forge-failed") !== "true",
-      );
+  const tags = getAlbedoScriptTags();
+  const [existing] = tags;
 
-  if (failedTag) {
+  if (tags.some((tag) => !isPinnedAlbedoScript(tag))) {
+    return Promise.resolve({
+      available: false,
+      reason: "The page's Albedo script does not use the pinned URL and integrity attributes.",
+    });
+  }
+  if (getFailedAlbedoScriptIds().length > 0) {
     return Promise.resolve({
       available: false,
       reason: `Could not load the Albedo wallet from ${ALBEDO_SCRIPT_URL}.`,
@@ -505,39 +495,39 @@ export function loadAlbedoScript(
     let timer: ReturnType<typeof setTimeout> | undefined;
     let budget = Math.max(0, timeoutMs);
     let settled = false;
+    let loaded = !!existing;
 
-    const script = existing ?? createAlbedoScript(timeoutMs);
+    const script = existing ?? createAlbedoScript();
 
     const cleanup = () => {
       if (timer !== undefined) clearTimeout(timer);
-      script.removeEventListener("load", onLoad);
-      script.removeEventListener("error", onError);
+      script.removeEventListener('load', onLoad);
+      script.removeEventListener('error', onError);
     };
     const settle = (available: boolean, reason: string | null) => {
       if (settled) return;
       settled = true;
       cleanup();
-      if (!available) script.setAttribute("data-bc-forge-failed", "true");
+      if (!available) script.setAttribute('data-bc-forge-failed', 'true');
       // Allow a later call to retry explicitly, but keep this promise so
       // concurrent callers still share one result.
       albedoLoad = null;
       resolve({ available, reason });
     };
     function onLoad() {
+      loaded = true;
+      if (timer !== undefined) clearTimeout(timer);
       poll();
     }
     function onError() {
-      settle(
-        false,
-        `Could not load the Albedo wallet from ${ALBEDO_SCRIPT_URL}.`,
-      );
+      settle(false, `Could not load the Albedo wallet from ${ALBEDO_SCRIPT_URL}.`);
     }
 
     // The script can fire `load` before it self-initialises, so poll for the
     // global instead of trusting the event alone.
     const poll = () => {
       if (settled) return;
-      if (isAlbedoAvailable()) {
+      if (loaded && isAlbedoAvailable()) {
         settle(true, null);
         return;
       }
@@ -550,8 +540,8 @@ export function loadAlbedoScript(
       timer = setTimeout(poll, slice);
     };
 
-    script.addEventListener("load", onLoad);
-    script.addEventListener("error", onError);
+    script.addEventListener('load', onLoad);
+    script.addEventListener('error', onError);
     if (!existing) document.head.appendChild(script);
     poll();
   });
@@ -599,13 +589,8 @@ export function detectWallets(): WalletDetection {
 
   return {
     wallets: WALLET_NAMES.map((name) => {
-      const installed =
-        name === "freighter" ? isFreighterInstalled() : isAlbedoAvailable();
-      return buildAvailability(
-        name,
-        installed,
-        name === "albedo" && albedoFailed,
-      );
+      const installed = name === 'freighter' ? isFreighterInstalled() : isAlbedoAvailable();
+      return buildAvailability(name, installed, name === 'albedo' && albedoFailed);
     }),
     failedAlbedoScriptIds,
   };
