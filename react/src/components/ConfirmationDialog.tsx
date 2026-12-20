@@ -1,4 +1,6 @@
+
 // SPDX-License-Identifier: MIT
+
 import React, { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { theme } from "../theme";
@@ -10,77 +12,92 @@ export type ConfirmationDialogVariant = "danger" | "warning";
  * How the user has to acknowledge the action before Confirm unlocks.
  *
  * - `checkbox` — tick a confirmation box.
- * - `keyword` — type {@link ConfirmationDialogProps.confirmationKeyword}.
+ * - `keyword` — type the configured confirmation keyword.
  * - `none` — no gate; the dialog is informational.
  */
 export type ConfirmationMode = "checkbox" | "keyword" | "none";
 
-/** Word used by the `'keyword'` gate when the consumer does not supply one. */
+/** Default keyword used by the keyword confirmation mode. */
 export const DEFAULT_CONFIRMATION_KEYWORD = "CONFIRM";
 
 export interface ConfirmationDialogProps {
   /** Whether the dialog is mounted. Nothing renders while this is false. */
   open: boolean;
-  /** Called by Cancel, the backdrop, and `Escape`. */
+
+  /** Called by Cancel, the backdrop, and Escape. */
   onClose: () => void;
-  /** Called by Confirm, once the confirmation gate has been satisfied. */
+
+  /** Called by Confirm once the confirmation gate has been satisfied. */
   onConfirm: () => void;
-  /** Heading, wired to the dialog through `aria-labelledby`. */
+
+  /** Heading, wired to the dialog through aria-labelledby. */
   title: string;
-  /** Body copy, wired to the dialog through `aria-describedby`. */
+
+  /** Body copy, wired to the dialog through aria-describedby. */
   description?: React.ReactNode;
-  /** Extra content rendered between the description and the gate. */
+
+  /** Extra content rendered between the description and the confirmation gate. */
   children?: React.ReactNode;
+
   /** Label of the confirming button. @default 'Confirm' */
   confirmLabel?: string;
+
   /** Label of the dismissing button. @default 'Cancel' */
   cancelLabel?: string;
-  /** Label shown on Confirm while `busy`. @default 'Working…' */
+
+  /** Label shown on Confirm while busy. @default 'Working…' */
   busyLabel?: string;
-  /** Tone of the dialog and of its confirming button. @default 'danger' */
+
+  /** Tone of the dialog and confirming button. @default 'danger' */
   variant?: ConfirmationDialogVariant;
+
   /** Which acknowledgement gate guards the Confirm button. @default 'checkbox' */
   confirmationMode?: ConfirmationMode;
+
   /**
-   * Word the user must type in `'keyword'` mode. Comparison ignores case and
-   * surrounding whitespace. @default {@link DEFAULT_CONFIRMATION_KEYWORD}
+   * Word the user must type in keyword mode.
+   * Comparison ignores case and surrounding whitespace.
    */
   confirmationKeyword?: string;
-  /** Text of the confirmation checkbox. @default 'I understand this cannot be undone.' */
+
+  /** Text of the confirmation checkbox. */
   confirmationLabel?: string;
-  /** Label above the keyword field in `'keyword'` mode. */
+
+  /** Label above the keyword field in keyword mode. */
   keywordLabel?: string;
+
   /**
-   * Marks an in-flight transaction: Confirm and Cancel go dead, the button
-   * shows `busyLabel`, and `Escape` stops closing the dialog so the result of
-   * the pending write is not lost.
+   * Marks an in-flight transaction.
+   * Confirm and Cancel are disabled, and Escape stops closing the dialog.
    */
   busy?: boolean;
+
   /** Close when the backdrop is clicked. @default true */
   closeOnBackdropClick?: boolean;
-  /** Close when `Escape` is pressed. @default true */
+
+  /** Close when Escape is pressed. @default true */
   closeOnEscape?: boolean;
-  /** Portal host; defaults to `document.body`. */
+
+  /** Portal host; defaults to document.body. */
   portalContainer?: HTMLElement | null;
+
   /** Optional container CSS class. */
   className?: string;
-  /** Optional container style, merged last so it wins over the defaults. */
+
+  /** Optional container style, merged last so it wins over defaults. */
   style?: React.CSSProperties;
 }
 
-/** Internal props shared by the exported shell and the mounted dialog body. */
-interface ConfirmationDialogBodyProps extends ConfirmationDialogProps {
-  /** Resolved portal host the body renders itself into. */
+/** Internal props shared by the exported shell and mounted dialog body. */
+interface ConfirmationDialogBodyProps
+  extends Omit<ConfirmationDialogProps, "open" | "portalContainer"> {
+  /** Resolved portal host. */
   container: HTMLElement;
 }
 
 const BACKDROP_STYLE: React.CSSProperties = {
   position: "fixed",
   inset: 0,
-  top: 0,
-  right: 0,
-  bottom: 0,
-  left: 0,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
@@ -97,8 +114,6 @@ const PANEL_BASE_STYLE: React.CSSProperties = {
   flexDirection: "column",
   gap: 12,
   padding: 20,
-  // Longhand border properties avoid a shorthand/longhand conflict when a
-  // variant overrides only borderColor (#1323).
   borderWidth: 1,
   borderStyle: "solid",
   borderColor: theme.border,
@@ -114,16 +129,24 @@ const VARIANT_PANEL_STYLES: Record<
   ConfirmationDialogVariant,
   React.CSSProperties
 > = {
-  danger: { borderColor: theme.dangerBorder },
-  warning: { borderColor: theme.warningBorder },
+  danger: {
+    borderColor: theme.dangerBorder,
+  },
+  warning: {
+    borderColor: theme.warningBorder,
+  },
 };
 
 const VARIANT_ACCENT_STYLES: Record<
   ConfirmationDialogVariant,
   React.CSSProperties
 > = {
-  danger: { color: theme.danger },
-  warning: { color: theme.warningText },
+  danger: {
+    color: theme.danger,
+  },
+  warning: {
+    color: theme.warningText,
+  },
 };
 
 const TITLE_STYLE: React.CSSProperties = {
@@ -251,10 +274,6 @@ const BUTTON_DISABLED_STYLE: React.CSSProperties = {
   cursor: "not-allowed",
 };
 
-/**
- * Everything the focus trap can land on. `:not([disabled])` already removes the
- * dead controls, so the trap only ever cycles live ones.
- */
 const FOCUSABLE_SELECTOR = [
   "a[href]",
   "button:not([disabled])",
@@ -264,69 +283,71 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(", ");
 
-/** Collects the focusable descendants of `container`, in tab order. */
+/** Returns all focusable elements within the supplied container. */
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(
     container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
   );
 }
 
-/** Resolves the portal host, staying safe when there is no `document` (SSR). */
+/** Resolves the portal host, defaulting to document.body. */
 function resolvePortalContainer(
   portalContainer: HTMLElement | null | undefined,
 ): HTMLElement | null {
-  if (portalContainer !== null && portalContainer !== undefined)
+  if (portalContainer != null) {
     return portalContainer;
-  if (typeof document === "undefined") return null;
+  }
+
+  if (typeof document === "undefined") {
+    return null;
+  }
+
   return document.body;
 }
 
-/**
- * Whether a React node will render anything. An empty string, an empty array,
- * `null`, `undefined` and `false` all count as "nothing".
- */
+/** Determines whether a React node contains renderable content. */
 function hasContent(node: React.ReactNode): boolean {
-  if (node === null || node === undefined || node === false || node === "")
+  if (
+    node === null ||
+    node === undefined ||
+    node === false ||
+    node === ""
+  ) {
     return false;
-  if (Array.isArray(node)) return node.length > 0;
+  }
+
+  if (Array.isArray(node)) {
+    return node.some(hasContent);
+  }
+
   return true;
 }
 
 /**
- * Confirmation dialog for dangerous actions such as a burn or a role revoke
- * (#1167).
+ * Public confirmation dialog component.
  *
- * The dialog is entirely self-contained: it renders through its own
- * `createPortal` call, owns its backdrop, its `Escape` handling and its focus
- * trap, and shares no primitive with the rest of the library.
- *
- * Confirm stays disabled until the acknowledgement gate is satisfied — the
- * confirmation checkbox in `'checkbox'` mode, an exact (case-insensitive) match
- * of `confirmationKeyword` in `'keyword'` mode, and nothing at all in `'none'`
- * mode. `busy` additionally locks both buttons and stops `Escape` from
- * dismissing the dialog mid-transaction.
- *
- * While open, focus moves onto the panel and is trapped there by `Tab` /
- * `Shift+Tab`; the previously focused element is refocused on close, background
- * scrolling is locked, and the whole body is unmounted again when `open` turns
- * false — which is what resets the gate between openings.
+ * Keeps the portal lifecycle separate from the dialog body so hooks
+ * are only executed while the dialog is mounted.
  */
 export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
+  open,
   portalContainer,
   ...props
 }) => {
   const container = resolvePortalContainer(portalContainer);
-  // Closed (or server-rendered) renders nothing at all. Mounting the body only
-  // while open is also how the confirmation gate resets between openings.
-  if (!props.open || container === null) return null;
-  return <ConfirmationDialogBody {...props} container={container} />;
+
+  if (!open || container === null) {
+    return null;
+  }
+
+  return (
+    <ConfirmationDialogBody
+      {...props}
+      container={container}
+    />
+  );
 };
 
-/**
- * The mounted dialog. Every hook lives here, so unmounting (which happens as
- * soon as `open` turns false) discards the checkbox, the typed keyword and the
- * focus bookkeeping without any reset effect.
- */
 const ConfirmationDialogBody: React.FC<ConfirmationDialogBodyProps> = ({
   onClose,
   onConfirm,
@@ -353,57 +374,69 @@ const ConfirmationDialogBody: React.FC<ConfirmationDialogBodyProps> = ({
   const keywordFieldId = useId();
 
   const panelRef = useRef<HTMLDivElement | null>(null);
-  /** Element focused before the dialog opened, refocused on unmount. */
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
 
-  // Inline styles have no `:focus-visible`, so the focus ring is driven from
-  // state keyed by whichever control last took focus.
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
-
-  /** State transition: tick or untick the confirmation checkbox. */
   const [acknowledged, setAcknowledged] = useState(false);
-  /** State transition: keystroke in the keyword field. */
   const [typedKeyword, setTypedKeyword] = useState("");
 
-  // Mount: remember what had focus, move focus onto the panel itself (never
-  // straight onto the destructive button) and lock background scrolling.
-  // Unmount: give scrolling and focus back to the page.
+  // Keep the latest callback available to the keyboard listener.
+  onCloseRef.current = onClose;
+
+  // Capture the previously focused element and manage body scrolling.
   useEffect(() => {
     const activeElement = document.activeElement;
+
     restoreFocusRef.current =
       activeElement instanceof HTMLElement ? activeElement : null;
 
-    const panel = panelRef.current;
-    if (panel) panel.focus();
+    panelRef.current?.focus();
 
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
     return () => {
       document.body.style.overflow = previousOverflow;
+
       restoreFocusRef.current?.focus();
       restoreFocusRef.current = null;
     };
   }, []);
 
-  // Escape is bound on the document rather than the panel so it still works
-  // while focus sits on the panel itself, and it is unbound while `busy` so a
-  // pending transaction cannot be dismissed by a stray key press.
+  // Handle Escape without allowing stale onClose callbacks.
   useEffect(() => {
-    if (!closeOnEscape || busy) return undefined;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      onClose();
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [closeOnEscape, busy, onClose]);
+    if (!closeOnEscape || busy) {
+      return undefined;
+    }
 
-  const expectedKeyword = confirmationKeyword.trim();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+
+      event.preventDefault();
+      onCloseRef.current();
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [closeOnEscape, busy]);
+
+  // Resolve the required confirmation keyword.
+  const expectedKeyword = (
+    confirmationKeyword || DEFAULT_CONFIRMATION_KEYWORD
+  ).trim();
+
   const keywordSatisfied =
     expectedKeyword.length > 0 &&
-    typedKeyword.trim().toLowerCase() === expectedKeyword.toLowerCase();
+    typedKeyword.trim().toLowerCase() ===
+      expectedKeyword.toLowerCase();
 
+  // Evaluate the selected confirmation gate.
   const gateSatisfied =
     confirmationMode === "none"
       ? true
@@ -413,41 +446,62 @@ const ConfirmationDialogBody: React.FC<ConfirmationDialogBodyProps> = ({
 
   const canConfirm = gateSatisfied && !busy;
 
-  const showBody = hasContent(description) || hasContent(children);
+  // Determine which body sections should be rendered.
+  const showDescription = hasContent(description);
+  const showBody = showDescription || hasContent(children);
+
   const bodyNode = showBody ? (
     <div
       data-testid="confirmation-dialog-body"
-      id={descriptionId}
       style={BODY_STYLE}
     >
-      {hasContent(description) ? (
-        <p
+      {showDescription ? (
+        <div
           data-testid="confirmation-dialog-description"
+          id={descriptionId}
           style={DESCRIPTION_STYLE}
         >
           {description}
-        </p>
+        </div>
       ) : null}
+
       {children}
     </div>
   ) : null;
 
-  /** Only a click on the backdrop itself dismisses, never one that bubbled up from the panel. */
-  const handleBackdropClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return;
-    if (!closeOnBackdropClick || busy) return;
+  // Close the dialog only when the actual backdrop is clicked.
+  const handleBackdropClick = (
+    event: React.MouseEvent<HTMLDivElement>,
+  ) => {
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+
+    if (!closeOnBackdropClick || busy) {
+      return;
+    }
+
     onClose();
   };
 
-  /** Keeps `Tab` cycling inside the panel, and holds focus on the panel when it has nothing else. */
-  const handlePanelKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Tab") return;
+  // Keep keyboard focus inside the modal while it is open.
+  const handlePanelKeyDown = (
+    event: React.KeyboardEvent<HTMLDivElement>,
+  ) => {
+    if (event.key !== "Tab") {
+      return;
+    }
+
     const panel = panelRef.current;
-    if (!panel) return;
+
+    if (!panel) {
+      return;
+    }
 
     const focusable = getFocusableElements(panel);
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
+
     if (first === undefined || last === undefined) {
       event.preventDefault();
       panel.focus();
@@ -456,39 +510,56 @@ const ConfirmationDialogBody: React.FC<ConfirmationDialogBodyProps> = ({
 
     const active = document.activeElement;
 
+    if (!active || !panel.contains(active)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
+
     if (event.shiftKey && (active === first || active === panel)) {
       event.preventDefault();
       last.focus();
       return;
     }
+
     if (!event.shiftKey && active === last) {
       event.preventDefault();
       first.focus();
     }
   };
 
-  /** Cancelling is refused while a transaction is in flight. */
   const handleCancel = () => {
-    if (busy) return;
+    if (busy) {
+      return;
+    }
+
     onClose();
   };
 
-  /** Re-checks the gate so a stale closure can never confirm an unsatisfied dialog. */
   const handleConfirm = () => {
-    if (!canConfirm) return;
+    if (!canConfirm) {
+      return;
+    }
+
     onConfirm();
   };
 
+  // Track focus for visual feedback.
   const focusHandlers = (key: string) => ({
     onFocus: () => setFocusedControl(key),
-    onBlur: () => setFocusedControl(null),
+    onBlur: () =>
+      setFocusedControl((previous) =>
+        previous === key ? null : previous,
+      ),
   });
 
   const confirmStyle: React.CSSProperties = {
     ...BUTTON_BASE_STYLE,
     ...VARIANT_CONFIRM_STYLES[variant],
     ...(focusedControl === "confirm" && canConfirm
-      ? { boxShadow: `0 0 0 3px ${theme.dangerFocusRing}` }
+      ? {
+          boxShadow: `0 0 0 3px ${theme.dangerFocusRing}`,
+        }
       : {}),
     ...(!canConfirm ? BUTTON_DISABLED_STYLE : {}),
   };
@@ -496,7 +567,10 @@ const ConfirmationDialogBody: React.FC<ConfirmationDialogBodyProps> = ({
   const cancelStyle: React.CSSProperties = {
     ...CANCEL_BUTTON_STYLE,
     ...(focusedControl === "cancel" && !busy
-      ? { borderColor: theme.focus, boxShadow: `0 0 0 2px ${theme.focusRing}` }
+      ? {
+          borderColor: theme.focus,
+          boxShadow: `0 0 0 2px ${theme.focusRing}`,
+        }
       : {}),
     ...(busy ? BUTTON_DISABLED_STYLE : {}),
   };
@@ -513,7 +587,7 @@ const ConfirmationDialogBody: React.FC<ConfirmationDialogBodyProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={showBody ? descriptionId : undefined}
+        aria-describedby={showDescription ? descriptionId : undefined}
         tabIndex={-1}
         className={className}
         style={{
@@ -526,7 +600,10 @@ const ConfirmationDialogBody: React.FC<ConfirmationDialogBodyProps> = ({
         <span
           aria-hidden="true"
           data-testid="confirmation-dialog-icon"
-          style={{ ...WARNING_ICON_STYLE, ...VARIANT_ACCENT_STYLES[variant] }}
+          style={{
+            ...WARNING_ICON_STYLE,
+            ...VARIANT_ACCENT_STYLES[variant],
+          }}
         >
           ⚠
         </span>
@@ -544,16 +621,27 @@ const ConfirmationDialogBody: React.FC<ConfirmationDialogBodyProps> = ({
         {confirmationMode === "checkbox" ? (
           <label
             data-testid="confirmation-dialog-checkbox-label"
-            style={CHECKBOX_ROW_STYLE}
+            style={{
+              ...CHECKBOX_ROW_STYLE,
+              ...(focusedControl === "checkbox"
+                ? {
+                    borderColor: theme.focus,
+                    boxShadow: `0 0 0 2px ${theme.focusRing}`,
+                  }
+                : {}),
+            }}
           >
             <input
               type="checkbox"
               data-testid="confirmation-dialog-checkbox"
               checked={acknowledged}
-              onChange={(event) => setAcknowledged(event.target.checked)}
+              onChange={(event) =>
+                setAcknowledged(event.target.checked)
+              }
               style={CHECKBOX_STYLE}
               {...focusHandlers("checkbox")}
             />
+
             <span>{confirmationLabel}</span>
           </label>
         ) : null}
@@ -563,10 +651,14 @@ const ConfirmationDialogBody: React.FC<ConfirmationDialogBodyProps> = ({
             data-testid="confirmation-dialog-keyword-field"
             style={KEYWORD_FIELD_STYLE}
           >
-            <label htmlFor={keywordFieldId} style={KEYWORD_LABEL_STYLE}>
+            <label
+              htmlFor={keywordFieldId}
+              style={KEYWORD_LABEL_STYLE}
+            >
               {keywordLabel ??
                 `Type ${expectedKeyword} to confirm this action.`}
             </label>
+
             <input
               id={keywordFieldId}
               type="text"
@@ -574,7 +666,9 @@ const ConfirmationDialogBody: React.FC<ConfirmationDialogBodyProps> = ({
               value={typedKeyword}
               autoComplete="off"
               spellCheck={false}
-              onChange={(event) => setTypedKeyword(event.target.value)}
+              onChange={(event) =>
+                setTypedKeyword(event.target.value)
+              }
               style={{
                 ...KEYWORD_INPUT_BASE_STYLE,
                 ...(focusedControl === "keyword"
@@ -586,7 +680,10 @@ const ConfirmationDialogBody: React.FC<ConfirmationDialogBodyProps> = ({
           </div>
         ) : null}
 
-        <div data-testid="confirmation-dialog-actions" style={ACTIONS_STYLE}>
+        <div
+          data-testid="confirmation-dialog-actions"
+          style={ACTIONS_STYLE}
+        >
           <button
             type="button"
             data-testid="confirmation-dialog-cancel"
@@ -597,6 +694,7 @@ const ConfirmationDialogBody: React.FC<ConfirmationDialogBodyProps> = ({
           >
             {cancelLabel}
           </button>
+
           <button
             type="button"
             data-testid="confirmation-dialog-confirm"
