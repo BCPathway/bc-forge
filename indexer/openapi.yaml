@@ -838,3 +838,143 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+
+  /api/v1/vault-deposits:
+    get:
+      operationId: getVaultDeposits
+      tags:
+        - events
+      summary: List indexed vault deposit events
+      responses:
+        "200":
+          description: Paginated vault deposit events.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/wrapper-updates:
+    get:
+      operationId: getWrapperUpdates
+      tags:
+        - events
+      summary: List indexed wrapper update events
+      responses:
+        "200":
+          description: Paginated wrapper update events.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/vesting-claims:
+    get:
+      operationId: getVestingClaims
+      tags:
+        - events
+      summary: List indexed vesting claim events
+      responses:
+        "200":
+          description: Paginated vesting claim events.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/split-distributions:
+    get:
+      operationId: getSplitDistributions
+      tags:
+        - events
+      summary: List indexed split distribution events
+      responses:
+        "200":
+          description: Paginated split distribution events.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/vault-withdrawals:
+    get:
+      operationId: getVaultWithdrawals
+      tags:
+        - events
+      summary: List indexed vault withdrawal events
+      responses:
+        "200":
+          description: Paginated vault withdrawal events.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/vault-claims:
+    get:
+      operationId: getVaultClaims
+      tags:
+        - events
+      summary: List indexed vault claim events
+      responses:
+        "200":
+          description: Paginated vault claim events.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/split-failures:
+    get:
+      operationId: getSplitFailures
+      tags:
+        - events
+      summary: List indexed split failure events
+      responses:
+        "200":
+          description: Paginated split failure events.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
