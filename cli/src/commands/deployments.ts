@@ -11,6 +11,9 @@ import logger from '../utils/logger.js';
 import { writeJson } from '../utils/output.js';
 import {
   DEFAULT_REGISTRY_PATH,
+  readDeploymentsDocument,
+  networksFromDocument,
+  mergeNetworkAliases,
   registerDeploymentAlias,
   resolveContractReference,
 } from '../utils/registry.js';
@@ -93,7 +96,70 @@ export function createDeploymentsCommand(): Command {
     }
   });
 
+  const list = new Command('list')
+    .description('List all registered aliases in the registry')
+    .option('-f, --file <path>', 'Registry JSON path', DEFAULT_REGISTRY_PATH)
+    .option('--json', 'Print the listed data as JSON')
+    .option('--sort', 'Sort the output by alias name');
+
+  addNetworkOptions(list);
+
+  list.action(async (opts: { file: string; json?: boolean; sort?: boolean }, command: Command) => {
+    try {
+      const network = selectedNetwork(command);
+      const filePath = opts.file;
+
+      // Read the existing deployments document
+      const existing = readDeploymentsDocument(filePath, { strict: true }) ?? {};
+      const docNetworks = networksFromDocument(existing);
+
+      // Get the current network's aliases
+      const aliases = docNetworks[network] || {};
+
+      // Convert to array for sorting and listing
+      const entries = Object.entries(aliases).map(([alias, contractId]) => ({
+        alias,
+        contractId,
+      }));
+
+      // Sort by alias name if requested
+      if (opts.sort) {
+        entries.sort((a, b) => a.alias.localeCompare(b.alias));
+      }
+
+      // Handle empty registry
+      if (entries.length === 0) {
+        if (opts.json) {
+          writeJson({ network, entries: [], message: "Empty registry" });
+        } else {
+          logger.success(`The registry for ${network} is empty.`);
+          logger.info(`No deployments registered yet. Use "bc-forge deployments register <alias> <id>" to add entries.`);
+        }
+        return;
+      }
+
+      if (opts.json) {
+        writeJson({
+          network,
+          entries,
+          total: entries.length,
+        });
+      } else {
+        logger.success(`Deployments for ${network}:`);
+        logger.info(`Total: ${entries.length} entry${entries.length !== 1 ? "s" : ""}`);
+        entries.forEach((entry) => {
+          logger.info(`  ${entry.alias} → ${formatContractIdWithExplorer(entry.contractId, network, getBlockExplorerBaseUrl(network))}`);
+        });
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      logger.error(message);
+      process.exitCode = 1;
+    }
+  });
+
   root.addCommand(register);
   root.addCommand(resolve);
+  root.addCommand(list);
   return root;
 }
