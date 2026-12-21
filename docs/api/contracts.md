@@ -18,6 +18,20 @@ served by VitePress at `/api/contracts/`.
 
 - [Open the generated contract reference](/api/contracts/index.html)
 
-Crates documented: the `contracts/*` workspace members (token, admin, lifecycle,
-rate-limit, ttl, vesting, wrapper, split, and others present in the workspace).
+Crates documented (workspace members under `contracts/*`):
+- `admin`
+- `fee_sweeper`
+- `flash_loan_guard`
+- `lifecycle`
+- `rate-limit`
+- `split`
+- `token`
+- `ttl`
+- `vesting`
+- `wrapper`
+
+> Note: `contracts/yield_vault` is present in the repository but listed in the
+> root `Cargo.toml` `exclude` (and not a default workspace member), so it is
+> omitted from the workspace `cargo doc` output.
+
 See [Architecture](/ARCHITECTURE) for how they fit together.

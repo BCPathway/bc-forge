@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { useWallet } from "../hooks";
 import { truncatePublicKey, type WalletName } from "../context";
 import { Alert } from "./Alert";
+import { isWalletName } from "../wallets/storage";
 import {
   isMobileUserAgent,
   formatMobileWalletDeepLink,
@@ -79,11 +80,20 @@ export const ConnectWallet: React.FC<ConnectWalletProps> = ({
     [isMobileProp],
   );
 
-  // Auto-reconnect session on mount if persisted session exists
+  const didAttemptAutoReconnect = useRef(false);
+
+  // Auto-reconnect session once on mount if a valid persisted session exists (#1491, #1575)
   useEffect(() => {
+    if (didAttemptAutoReconnect.current) return;
+    didAttemptAutoReconnect.current = true;
     const saved = loadWalletConnectSession();
-    if (saved?.walletName && !connected && status === "disconnected") {
-      void connect(saved.walletName as WalletName);
+    if (
+      saved?.walletName &&
+      isWalletName(saved.walletName) &&
+      !connected &&
+      status === "disconnected"
+    ) {
+      void connect(saved.walletName);
     }
   }, [connected, status, connect]);
 

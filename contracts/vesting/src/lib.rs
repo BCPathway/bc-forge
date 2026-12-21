@@ -347,6 +347,7 @@ impl VestingContract {
     ) -> Result<(), VestingError> {
         // Ensure only the deployer can initialize the contract
         env.current_contract_address().require_auth();
+        ttl::extend_instance_ttl(&env);
 
         if admin::has_admin(&env) {
             return Err(VestingError::AlreadyInitialized);
@@ -682,6 +683,7 @@ impl VestingContract {
     ) -> Result<i128, VestingError> {
         reentrancy_guard!(&env, "cancel_milestone", {
             Self::ensure_initialized(&env)?;
+            ttl::extend_instance_ttl(&env);
             let admin_address = Self::read_admin(&env);
             admin::require_admin(&env, &admin_address);
 
@@ -720,6 +722,7 @@ impl VestingContract {
     ) -> Result<(), VestingError> {
         reentrancy_guard!(&env, "authorize_claimer", {
             Self::ensure_initialized(&env)?;
+            ttl::extend_instance_ttl(&env);
             beneficiary.require_auth();
 
             let mut delegates: Vec<Address> = env

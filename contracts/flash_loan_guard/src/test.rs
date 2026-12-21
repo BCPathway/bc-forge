@@ -102,3 +102,24 @@ fn test_deposit_block_survives_until_withdrawal() {
     client.withdraw(&user);
     assert!(!env.as_contract(&contract_id, || { env.storage().persistent().has(&key) }));
 }
+
+#[test]
+fn test_withdraw_without_prior_deposit_succeeds_without_panic() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(FlashLoanGuardContract, ());
+    let client = FlashLoanGuardContractClient::new(&env, &contract_id);
+    let user = Address::generate(&env);
+
+    // Non-zero ledger without an existing DepositBlock entry must not panic on TTL extend.
+    env.ledger().set_sequence_number(100);
+    assert_eq!(client.try_withdraw(&user), Ok(Ok(())));
+    assert!(!env.as_contract(&contract_id, || env
+        .storage()
+        .persistent()
+        .has(&DataKey::DepositBlock(user.clone()))));
+
+    // Ledger sequence 0 without an existing DepositBlock entry must not falsely reject.
+    env.ledger().set_sequence_number(0);
+    assert_eq!(client.try_withdraw(&user), Ok(Ok(())));
+}

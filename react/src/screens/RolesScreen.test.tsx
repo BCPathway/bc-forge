@@ -142,7 +142,7 @@ const AutoConnect: React.FC<{ connectOnMount: boolean }> = ({
 const renderWithWallet = (connectOnMount: boolean) =>
   render(
     <BcForgeProvider config={config}>
-      <WalletProvider autoRestore={false}>
+      <WalletProvider restoreSession={false}>
         <AutoConnect connectOnMount={connectOnMount} />
         <RolesScreen debounceMs={0} />
       </WalletProvider>

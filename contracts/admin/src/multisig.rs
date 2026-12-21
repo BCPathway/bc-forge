@@ -1320,7 +1320,7 @@ pub fn submit_upgrade_proposal(
         ProposalStatus::Pending
     };
 
-    let proposal = UpgradeProposal {
+    let mut proposal = UpgradeProposal {
         proposer: submitter.clone(),
         targets: vec![env, env.current_contract_address()],
         votes,
@@ -1329,6 +1329,7 @@ pub fn submit_upgrade_proposal(
         expires_at: env.ledger().timestamp().saturating_add(TIMELOCK_DELAY_SECS),
         timelock_expires_at: None,
     };
+    _start_upgrade_timelock_if_quorate(env, &mut proposal);
 
     let key = AdminKey::UpgradeProposal(id);
     env.storage().persistent().set(&key, &proposal);
@@ -1406,6 +1407,12 @@ pub fn emergency_execute_upgrade(
 
     if proposal.executed {
         return Err(AdminError::ProposalAlreadyExecuted);
+    }
+    if proposal.cancelled {
+        return Err(AdminError::ProposalCancelled);
+    }
+    if _proposal_expired(env, &proposal) {
+        return Err(AdminError::ProposalExpired);
     }
 
     // Assert bound wasm_hash matches if bound (#1310)

@@ -537,6 +537,155 @@ export function useTokenMetadata(
   };
 }
 
+// ─── Metadata Lock Status (#1668) ───────────────────────────────────────────
+
+/** Configuration options for {@link useMetadataLockStatus}. */
+export interface UseMetadataLockStatusOptions {
+  /** Optional explicit {@link bcForgeClient} instance overriding context. */
+  client?: bcForgeClient | null;
+  /**
+   * Whether automatic lock-status fetching is enabled.
+   * @default true
+   */
+  enabled?: boolean;
+  /**
+   * Optional polling interval in milliseconds for periodic background refreshes.
+   * Disabled when omitted or `<= 0`.
+   */
+  pollIntervalMs?: number;
+}
+
+/**
+ * Discrete, UI-friendly states for the token's `lock_metadata` flag.
+ * `'unknown'` covers "no client configured" and "query failed" alike, so a
+ * consumer only ever renders `'locked'` once the contract has confirmed it.
+ */
+export type MetadataLockState = 'loading' | 'unknown' | 'locked' | 'unlocked';
+
+/** Return value of {@link useMetadataLockStatus}. */
+export interface UseMetadataLockStatusResult {
+  /** `true`/`false` once confirmed on-chain, `null` before the first successful query. */
+  locked: boolean | null;
+  /** Discrete UI state derived from `locked`/`loading`/`error`. */
+  state: MetadataLockState;
+  /** `true` while an `is_metadata_locked` RPC query is in flight. */
+  loading: boolean;
+  /** Error captured from the most recent failed query, or `null`. */
+  error: Error | null;
+  /** Manually re-query `is_metadata_locked` from the contract. */
+  refetch: () => Promise<boolean | null>;
+}
+
+/**
+ * Hook reading whether a token's name/symbol metadata has been permanently
+ * locked via `lock_metadata` (#1668).
+ *
+ * Resets to `'loading'` and re-queries whenever the resolved `client` (and
+ * thus the configured contract) changes, so switching contracts never shows
+ * a stale locked/unlocked state.
+ *
+ * @param options - Optional client override, polling, and enablement options.
+ * @returns `{ locked, state, loading, error, refetch }`
+ */
+export function useMetadataLockStatus(
+  options: UseMetadataLockStatusOptions = {},
+): UseMetadataLockStatusResult {
+  const { client: clientOption, enabled = true, pollIntervalMs } = options;
+  const optionalClient = useOptionalBcForgeClient();
+  const client = clientOption !== undefined ? clientOption : optionalClient;
+
+  const [locked, setLocked] = useState<boolean | null>(null);
+  const [loading, setLoading] = useState<boolean>(enabled && client !== null);
+  const [error, setError] = useState<Error | null>(null);
+
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const fetchLockStatus = useCallback(async (): Promise<boolean | null> => {
+    if (!enabled || !client) {
+      if (mountedRef.current) {
+        setLocked(null);
+        setError(null);
+        setLoading(false);
+      }
+      return null;
+    }
+
+    const currentRequestId = ++requestIdRef.current;
+    if (mountedRef.current) {
+      setLoading(true);
+      setError(null);
+    }
+
+    try {
+      const result = await client.isMetadataLocked();
+      if (mountedRef.current && currentRequestId === requestIdRef.current) {
+        setLocked(result);
+        setError(null);
+      }
+      return result;
+    } catch (err) {
+      const normalized = normalizeHookError(err, "is_metadata_locked");
+      if (mountedRef.current && currentRequestId === requestIdRef.current) {
+        setLocked(null);
+        setError(normalized);
+      }
+      return null;
+    } finally {
+      if (mountedRef.current && currentRequestId === requestIdRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [client, enabled]);
+
+  // Reset to a fresh 'loading' state and re-query whenever the configured
+  // contract (client) changes, so stale locked/unlocked data never lingers.
+  useEffect(() => {
+    if (!enabled || !client) {
+      setLocked(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    setLocked(null);
+    setError(null);
+    void fetchLockStatus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, client]);
+
+  useEffect(() => {
+    if (!enabled || !client || !pollIntervalMs || pollIntervalMs <= 0) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void fetchLockStatus();
+    }, pollIntervalMs);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [enabled, client, pollIntervalMs, fetchLockStatus]);
+
+  const state: MetadataLockState =
+    !enabled || !client
+      ? "unknown"
+      : loading && locked === null
+        ? "loading"
+        : locked === null
+          ? "unknown"
+          : locked
+            ? "locked"
+            : "unlocked";
+
+  return { locked, state, loading, error, refetch: fetchLockStatus };
+}
+
 /** A write hook must be backed by the shared connected-wallet state. */
 function useRequireConnectedWallet() {
   const { status } = useWallet();
@@ -1206,6 +1355,40 @@ export function useTotalSupply() {
 }
 
 /**
+/**
+ * Hook to fetch the maximum token supply (ceiling).
+ *
+ * Returns `null` if no cap is set (i.e., unlimited supply), or the cap value
+ * in base units. The value is refreshed automatically on mount.
+ */
+export function useMaxSupply() {
+  const client = useBcForgeClient();
+  const [data, setData] = useState<bigint | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+
+  const fetchMaxSupply = useCallback(async () => {
+    try {
+      setLoading(true);
+      const maxSupply = await client.getMaxSupply();
+      setData(maxSupply);
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      setLoading(false);
+    }
+  }, [client]);
+
+  useEffect(() => {
+    void (async () => {
+      await fetchMaxSupply();
+    })();
+  }, [fetchMaxSupply]);
+
+  return { data, loading, error, refetch: fetchMaxSupply };
+}
+
+/**
  * Hook to perform transfer operations.
  *
  * `source` is optional: when omitted, the connected wallet adapter signs the
@@ -1256,7 +1439,7 @@ export function useApprove() {
   const [error, setError] = useState<Error | null>(null);
 
   const approve = useCallback(
-    async (from: string, spender: string, amount: bigint, source: Keypair) => {
+    async (from: string, spender: string, amount: bigint, source?: Keypair) => {
       try {
         setLoading(true);
         setError(null);

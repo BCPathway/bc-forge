@@ -350,6 +350,23 @@ export class bcForgeClient {
   }
 
   /**
+   * Get the maximum token supply (ceiling). Returns `null` if no cap is set
+   * (i.e., unlimited supply), or the cap value in base units.
+   *
+   * @returns Maximum supply as bigint, or null if unlimited
+   */
+  async getMaxSupply(): Promise<bigint | null> {
+    try {
+      const result = await this.queryContract('get_max_supply', []);
+      const maxSupply = BigInt(scValToNative(result) as string | number | bigint);
+      return maxSupply;
+    } catch {
+      // If the contract doesn't have get_max_supply, assume unlimited
+      return null;
+    }
+  }
+
+  /**
    * Get the human-readable token name.
    */
   async getName(): Promise<string> {
@@ -408,6 +425,15 @@ export class bcForgeClient {
   async getVersion(): Promise<string> {
     const result = await this.queryContract('version', []);
     return scValToNative(result) as string;
+  }
+
+  /**
+   * Check whether `lock_metadata` has been called, permanently freezing the
+   * token's name and symbol against further updates.
+   */
+  async isMetadataLocked(): Promise<boolean> {
+    const result = await this.queryContract('is_metadata_locked', []);
+    return scValToNative(result) as boolean;
   }
 
   // ─── Initialization Verification ──────────────────────────────────────────
@@ -2230,7 +2256,6 @@ export class bcForgeClient {
    * failures may be retried; delay grows as baseDelay * 2^(retry index).
    * The base delay can be set to 0 to make tests deterministic and fast.
    */
-  private async withRetry<T>(fn: () => Promise<T>, attempts: number = this.maxRetryAttempts): Promise<T> {
   private async withRetry<T>(
     fn: () => Promise<T>,
     attempts: number = this.maxRetryAttempts,

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import "@testing-library/jest-dom";
-import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import {
@@ -230,15 +229,15 @@ describe("detectWallets (#1169, #1170)", () => {
       "albedo",
     ]);
     expect(wallets.every((wallet) => !wallet.installed)).toBe(true);
-    expect(wallets[0].installUrl).toBe(FREIGHTER_INSTALL_URL);
-    expect(wallets[0].requiresExtension).toBe(true);
+    expect(wallets[0]!.installUrl).toBe(FREIGHTER_INSTALL_URL);
+    expect(wallets[0]!.requiresExtension).toBe(true);
     // Albedo is a web wallet: it is available through a script, not an extension.
-    expect(wallets[1].requiresExtension).toBe(false);
+    expect(wallets[1]!.requiresExtension).toBe(false);
   });
 
   it("drops the install link for a detected wallet", () => {
     (window as { freighter?: unknown }).freighter = fakeFreighter();
-    const freighter = detectWallets().wallets[0];
+    const freighter = detectWallets().wallets[0]!;
 
     expect(freighter.installed).toBe(true);
     expect(freighter.installUrl).toBeNull();

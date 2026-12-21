@@ -11,6 +11,7 @@ export * from "./screens/MintScreen";
 export * from "./screens/RolesScreen";
 export * from "./screens/GrantRoleModal";
 export * from "./screens/RevokeRoleModal";
+export * from "./screens/FrozenAccountsScreen";
 export { theme } from "./theme";
 // Design tokens and the CSS-variable bridge (#1140).
 export {

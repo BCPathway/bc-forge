@@ -46,6 +46,7 @@ test('replaying an event after rewind does not duplicate its unique txHash row',
 
   assert.equal(rows.size, 1);
   assert.deepEqual(rows.get('fork-replay-tx'), {
+    eventId: 'fork-replay-tx',
     to: 'GRECIPIENT',
     amount: '10',
     ledger: 12,

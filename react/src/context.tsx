@@ -39,6 +39,7 @@ import {
   saveWalletPreference,
   saveWalletSession,
 } from "./wallets/storage";
+import { clearWalletConnectSession } from "./wallets/session";
 
 // ─── Theme (#1141) ──────────────────────────────────────────────────────────
 //
@@ -1066,6 +1067,7 @@ const WalletMachine: React.FC<WalletProviderProps> = ({
     // 3. Transition wallet state to 'disconnected' and forget session
     dispatch({ type: "disconnected" });
     clearWalletSession();
+    clearWalletConnectSession();
 
     // 4. Asynchronously invoke adapter disconnect; catch any errors gracefully
     // so state remains cleanly transitioned to 'disconnected'.
@@ -1102,6 +1104,39 @@ const WalletMachine: React.FC<WalletProviderProps> = ({
     },
     [adapterFactories],
   );
+
+  // Remembered session restore can be disabled, and network switches
+  // reconstruct client/vaultClient — keep the active adapter synchronized
+  // with the current client instances and network (#1573).
+  const prevNetworkSyncRef = useRef({
+    client,
+    vaultClient,
+    networkPassphrase,
+  });
+  useEffect(() => {
+    const prev = prevNetworkSyncRef.current;
+    if (
+      prev.client === client &&
+      prev.vaultClient === vaultClient &&
+      prev.networkPassphrase === networkPassphrase
+    ) {
+      return;
+    }
+    prevNetworkSyncRef.current = { client, vaultClient, networkPassphrase };
+
+    const adapter = state.adapter;
+    const matchesNetwork =
+      !adapter?.networkPassphrase ||
+      adapter.networkPassphrase === networkPassphrase;
+
+    if (adapter?.connected && matchesNetwork) {
+      client.setWalletAdapter(adapter);
+      vaultClient?.setWalletAdapter(adapter);
+    } else if (adapter) {
+      client.setWalletAdapter(undefined);
+      vaultClient?.setWalletAdapter(undefined);
+    }
+  }, [client, vaultClient, networkPassphrase, state.adapter]);
 
   useEffect(() => {
     if (!restoreSession) return;
@@ -1307,246 +1342,4 @@ export function useWallet(): WalletConnection {
     availableWallets: context.availableWallets,
     restoring: context.restoring,
   } as WalletConnection;
-}
-
-/** Disconnects the active wallet, clears client signers, and drops the stored session. */
-  const disconnect = useCallback(async () => {
-    connectAttempt.current += 1;
-    const adapter = activeAdapter.current ?? stateRef.current.adapter;
-    activeAdapter.current = null;
-    client.setWalletAdapter(undefined);
-    vaultClient?.setWalletAdapter(undefined);
-    clearWalletSession();
-    dispatch({ type: "disconnected" });
-
-    if (adapter) {
-      try {
-        await adapter.disconnect();
-      } catch {
-        // Disconnecting an already-closed adapter should never leave the UI stuck.
-      }
-    }
-  }, [client, vaultClient]);
-
-  // ── Silent session restore (#1172) ─────────────────────────────────────────
-  const [restoring, setRestoring] = useState(restoreSession);
-  const hasAttemptedRestore = useRef(false);
-
-  useEffect(() => {
-    if (!restoreSession || hasAttemptedRestore.current) {
-      setRestoring(false);
-      return;
-    }
-    hasAttemptedRestore.current = true;
-
-    const session = loadWalletSession();
-    if (!session) {
-      setRestoring(false);
-      return;
-    }
-
-    const wallet = session.wallet as WalletName;
-    if (!WALLET_NAMES.includes(wallet)) {
-      clearWalletSession();
-      setRestoring(false);
-      return;
-    }
-
-    if (
-      wallet === "freighter" &&
-      !hasAdapterFactories &&
-      !isFreighterInstalled()
-    ) {
-      setRestoring(false);
-      return;
-    }
-
-    let cancelled = false;
-    void (async () => {
-      try {
-        await connect(wallet);
-      } finally {
-        if (!cancelled) {
-          setRestoring(false);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [restoreSession, hasAdapterFactories, connect]);
-
-  // ── Cross-tab session sync (#1172) ─────────────────────────────────────────
-  useEffect(() => {
-    return onWalletSessionChange((session) => {
-      if (!session && stateRef.current.status !== "disconnected") {
-        void disconnect();
-      }
-    });
-  }, [disconnect]);
-
-  // ── Revalidate adapter on network switch (#1148) ───────────────────────────
-  useEffect(() => {
-    const current = stateRef.current;
-    if (current.status !== "connected") return;
-    const actual = current.adapter.networkPassphrase;
-    if (actual && actual !== networkPassphrase) {
-      client.setWalletAdapter(undefined);
-      vaultClient?.setWalletAdapter(undefined);
-      dispatch({
-        type: "wrong-network",
-        wallet: current.wallet,
-        adapter: current.adapter,
-        expectedNetworkPassphrase: networkPassphrase,
-        actualNetworkPassphrase: actual,
-      });
-    }
-  }, [networkPassphrase, client, vaultClient]);
-
-  const signWithTimeout = useCallback(
-    <T,>(signAction: () => Promise<T>, customTimeoutMs?: number): Promise<T> =>
-      signWithHardwareTimeout(signAction, {
-        isHardwareWallet: Boolean(stateRef.current.isHardwareWallet),
-        timeoutMs: customTimeoutMs,
-      }),
-    [],
-  );
-
-  const contextValue = useMemo<WalletContextType>(
-    () => ({
-      state,
-      adapter: state.adapter,
-      connected: state.status === "connected",
-      publicKey: state.status === "connected" ? state.publicKey : null,
-      error: state.error,
-      isHardwareWallet: Boolean(state.isHardwareWallet),
-      availableWallets,
-      restoring,
-      connect,
-      disconnect,
-      connectWallet,
-      detectWallets,
-      signWithTimeout,
-    }),
-    [
-      state,
-      availableWallets,
-      restoring,
-      connect,
-      disconnect,
-      connectWallet,
-      detectWallets,
-      signWithTimeout,
-    ],
-  );
-
-  return (
-    <walletContext.Provider value={contextValue}>
-      {children}
-    </walletContext.Provider>
-  );
-};
-
-export const WalletProvider: React.FC<WalletProviderProps> = (props) => (
-  <WalletMachine {...props} />
-);
-
-/** Reads the shared wallet state and actions from the nearest {@link WalletProvider}. */
-export function useWallet(): WalletConnectionState {
-  const ctx = useContext(walletContext);
-  const {
-    state,
-    connect,
-    disconnect,
-    connectWallet,
-    detectWallets,
-    availableWallets,
-    restoring,
-    signWithTimeout,
-  } = ctx;
-
-  const fallbackSignWithTimeout = useCallback(
-    <T,>(signAction: () => Promise<T>, customTimeoutMs?: number): Promise<T> =>
-      signWithHardwareTimeout(signAction, {
-        isHardwareWallet: false,
-        timeoutMs: customTimeoutMs,
-      }),
-    [],
-  );
-
-  const resolvedSign = signWithTimeout ?? fallbackSignWithTimeout;
-
-  return useMemo<WalletConnectionState>(() => {
-    const base = {
-      connect,
-      disconnect,
-      connectWallet,
-      detectWallets,
-      availableWallets,
-      restoring,
-      isHardwareWallet: Boolean(state.isHardwareWallet),
-      signWithTimeout: resolvedSign,
-    };
-
-    switch (state.status) {
-      case "connecting":
-        return {
-          ...base,
-          status: "connecting",
-          connected: false,
-          publicKey: null,
-          name: state.wallet,
-          error: null,
-        };
-      case "connected":
-        return {
-          ...base,
-          status: "connected",
-          connected: true,
-          publicKey: state.publicKey,
-          name: state.wallet,
-          error: null,
-        };
-      case "wrong-network":
-        return {
-          ...base,
-          status: "wrong-network",
-          connected: false,
-          publicKey: null,
-          name: state.wallet,
-          expectedNetworkPassphrase: state.expectedNetworkPassphrase,
-          actualNetworkPassphrase: state.actualNetworkPassphrase,
-          error: state.error,
-        };
-      case "error":
-        return {
-          ...base,
-          status: "error",
-          connected: false,
-          publicKey: null,
-          name: state.wallet,
-          error: state.error,
-        };
-      case "disconnected":
-      default:
-        return {
-          ...base,
-          status: "disconnected",
-          connected: false,
-          publicKey: null,
-          name: null,
-          error: null,
-        };
-    }
-  }, [
-    state,
-    connect,
-    disconnect,
-    connectWallet,
-    detectWallets,
-    availableWallets,
-    restoring,
-    resolvedSign,
-  ]);
 }

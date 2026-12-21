@@ -39,6 +39,7 @@ export class MockBcForgeClient {
   private symbol: string = 'MOCK';
   private decimals: number = 7;
   private adminAddress: string = 'GADMIN0000000000000000000000000000000000000000000000000000';
+  private metadataLocked: boolean = false;
   private linkedContracts: Record<string, string> = {};
   private contractId: string;
   private simulateRateLimit: boolean;
@@ -99,6 +100,14 @@ export class MockBcForgeClient {
 
   async getDecimals(): Promise<number> {
     return this.decimals;
+  }
+
+  async isMetadataLocked(): Promise<boolean> {
+    return this.metadataLocked;
+  }
+
+  setMetadataLocked(locked: boolean): void {
+    this.metadataLocked = locked;
   }
 
   async getAllowance(owner: string, spender: string): Promise<bigint> {
