@@ -13,8 +13,6 @@
   "split:mint_dst": "Not yet indexed; tracked as backlog (no indexer table for this event)",
   "split:token_rsc": "Not yet indexed; tracked as backlog (no indexer table for this event)",
   "split:upgraded": "Not yet indexed; tracked as backlog (no indexer table for this event)",
-  "token:acc_frz": "Not yet indexed; tracked as backlog (no indexer table for this event)",
-  "token:acc_unfrz": "Not yet indexed; tracked as backlog (no indexer table for this event)",
   "token:approve": "Not yet indexed; tracked as backlog (no indexer table for this event)",
   "token:clawback": "Not yet indexed; tracked as backlog (no indexer table for this event)",
   "token:exec_btch": "Not yet indexed; tracked as backlog (no indexer table for this event)",

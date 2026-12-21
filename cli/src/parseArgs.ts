@@ -20,6 +20,9 @@ import { createMultisigCommand } from "./commands/multisig.js";
 import { createInitCommand } from "./commands/init.js";
 import { createDeploymentsCommand } from "./commands/deployments.js";
 import { createCompletionsCommand } from "./commands/completions.js";
+import { createWizardCommand } from "./commands/wizard.js";
+import { createSnapshotCommand } from "./commands/snapshot.js";
+import { createFundCommand } from "./commands/fund.js";
 import { addNetworkOptions, attachNetworkResolution } from "./network.js";
 
 const VERSION = "0.1.0";
@@ -72,7 +75,10 @@ export function buildProgram(): Command {
     .addCommand(createPauseCommand("pause"))
     .addCommand(createPauseCommand("unpause"))
     .addCommand(createMultisigCommand())
-    .addCommand(createCompletionsCommand());
+    .addCommand(createCompletionsCommand())
+    .addCommand(createWizardCommand())
+    .addCommand(createSnapshotCommand())
+    .addCommand(createFundCommand());
 
   return program;
 }

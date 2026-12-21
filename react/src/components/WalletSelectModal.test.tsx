@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import "@testing-library/jest-dom";
-import React, { useState } from "react";
+import { useState } from "react";
 import {
   fireEvent,
   render,

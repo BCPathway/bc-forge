@@ -21,6 +21,9 @@ const FUTURENET_PASSPHRASE = "Test SDF Future Network ; October 2022";
 // references when the name starts with "mock").
 const mockLastClientConfig: { current: unknown } = { current: undefined };
 const mockClientBuildCount: { current: number } = { current: 0 };
+const mockLastClientInstance: {
+  current: { setWalletAdapter: jest.Mock } | undefined;
+} = { current: undefined };
 const mockLastVaultConfig: { current: unknown } = { current: undefined };
 const mockVaultBuildCount: { current: number } = { current: 0 };
 
@@ -30,12 +33,14 @@ jest.mock("@bc-forge/sdk", () => ({
     .mockImplementation((config: { contractId: string }) => {
       mockLastClientConfig.current = config;
       mockClientBuildCount.current += 1;
-      return {
+      const instance = {
         contractId: config.contractId,
         setWalletAdapter: jest.fn(),
         getWalletAdapter: () => undefined,
         mint: jest.fn(),
       };
+      mockLastClientInstance.current = instance;
+      return instance;
     }),
   VaultClient: jest.fn().mockImplementation((config: unknown) => {
     mockLastVaultConfig.current = config;
@@ -397,6 +402,67 @@ describe("useNetwork (#1148)", () => {
     );
     expect(screen.getByTestId("wallet-error")).toHaveTextContent(
       "different Stellar network",
+    );
+  });
+
+  it("re-attaches the wallet adapter to rebuilt clients when switching back to a matching network (#1573)", async () => {
+    const adapter = createAdapter(TESTNET_PASSPHRASE);
+
+    const BackToTestnetProbe: React.FC = () => {
+      const { setNetwork } = useNetwork();
+      const { status, connected, error, connect } = useWallet();
+      return (
+        <div>
+          <span data-testid="wallet-status">{status}</span>
+          <span data-testid="wallet-connected">{String(connected)}</span>
+          <span data-testid="wallet-error">{error?.message ?? "none"}</span>
+          <button type="button" onClick={() => void connect("freighter")}>
+            connect
+          </button>
+          <button type="button" onClick={() => void setNetwork("futurenet")}>
+            go-futurenet
+          </button>
+          <button type="button" onClick={() => void setNetwork("testnet")}>
+            go-testnet
+          </button>
+        </div>
+      );
+    };
+
+    render(
+      <BcForgeProvider config={config}>
+        <WalletProvider
+          restoreSession={false}
+          adapterFactories={{ freighter: () => adapter }}
+        >
+          <BackToTestnetProbe />
+        </WalletProvider>
+      </BcForgeProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "connect" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("wallet-status")).toHaveTextContent(
+        "connected",
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "go-futurenet" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("wallet-status")).toHaveTextContent(
+        "wrong-network",
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "go-testnet" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("wallet-status")).toHaveTextContent(
+        "connected",
+      ),
+    );
+
+    expect(mockLastClientInstance.current?.setWalletAdapter).toHaveBeenCalledWith(
+      adapter,
     );
   });
 });

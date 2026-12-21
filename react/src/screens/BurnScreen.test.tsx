@@ -36,7 +36,12 @@ describe("BurnScreen", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (useWallet as jest.Mock).mockReturnValue({ connected: false });
-    mockUseBalance.mockReturnValue({ data: null, loading: false, error: null });
+    mockUseBalance.mockReturnValue({
+      data: null,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
     mockBurn.mockResolvedValue({ success: true, hash: "0xburnhash" });
     mockBurnState.error = null;
     mockSupply.data = 1000n;
@@ -56,38 +61,37 @@ describe("BurnScreen", () => {
   };
 
   it("shows the connected balance and disables submit above it", () => {
-    mockUseBalance.mockReturnValue({ data: 500n, loading: false, error: null });
+    mockUseBalance.mockReturnValue({
+      data: 500n,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
 
     render(<BurnScreen walletAddress={ADDRESS} />);
 
-    expect(screen.getByTestId("burn-connected-address")).toHaveTextContent(
-      ADDRESS,
-    );
+    expect(screen.getByTestId("burn-connected-address")).toHaveTextContent(ADDRESS);
     expect(screen.getByTestId("burn-balance")).toHaveTextContent("500");
 
-    // Valid amount is submittable.
-    fireEvent.change(screen.getByLabelText("Amount"), {
-      target: { value: "100" },
-    });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "100" } });
     expect(screen.getByTestId("burn-submit")).toBeEnabled();
 
-    // Over balance: disabled and warned, and nothing was submitted.
-    fireEvent.change(screen.getByLabelText("Amount"), {
-      target: { value: "501" },
-    });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "501" } });
     expect(screen.getByTestId("burn-submit")).toBeDisabled();
     expect(screen.getByTestId("burn-over-balance")).toBeInTheDocument();
     expect(mockBurn).not.toHaveBeenCalled();
 
-    // Not a positive integer: disabled.
-    fireEvent.change(screen.getByLabelText("Amount"), {
-      target: { value: "0" },
-    });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "0" } });
     expect(screen.getByTestId("burn-submit")).toBeDisabled();
   });
 
   it("submits a burn for the connected address and shows the transaction hash", async () => {
-    mockUseBalance.mockReturnValue({ data: 500n, loading: false, error: null });
+    mockUseBalance.mockReturnValue({
+      data: 500n,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
 
     render(<BurnScreen walletAddress={ADDRESS} />);
 
@@ -99,12 +103,8 @@ describe("BurnScreen", () => {
     });
     expect(mockBurn).toHaveBeenCalledWith(ADDRESS, 100n);
 
-    await waitFor(() => {
-      expect(screen.getByTestId("burn-success")).toHaveTextContent(
-        "Transaction hash: 0xburnhash",
-      );
-    });
-    expect(screen.getByTestId("burn-success")).toHaveTextContent("0xburnhash");
+    const receipt = await screen.findByTestId("burn-success");
+    expect(receipt).toHaveTextContent("Transaction hash: 0xburnhash");
     expect(screen.getAllByTestId("transaction-history-row")).toHaveLength(1);
   });
 
@@ -113,14 +113,17 @@ describe("BurnScreen", () => {
       connected: true,
       publicKey: ADDRESS,
     });
-    mockUseBalance.mockReturnValue({ data: 500n, loading: false, error: null });
+    mockUseBalance.mockReturnValue({
+      data: 500n,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
 
     render(<BurnScreen />);
 
     expect(mockUseBalance).toHaveBeenCalledWith(ADDRESS);
-    expect(screen.getByTestId("burn-connected-address")).toHaveTextContent(
-      ADDRESS,
-    );
+    expect(screen.getByTestId("burn-connected-address")).toHaveTextContent(ADDRESS);
 
     openDialog("100");
     confirmBurn();
@@ -132,33 +135,42 @@ describe("BurnScreen", () => {
 
   it("stays disconnected when the wallet context is not connected", () => {
     (useWallet as jest.Mock).mockReturnValue({ connected: false });
-    mockUseBalance.mockReturnValue({ data: 500n, loading: false, error: null });
+    mockUseBalance.mockReturnValue({
+      data: 500n,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
 
     render(<BurnScreen />);
 
-    expect(screen.getByTestId("burn-connected-address")).toHaveTextContent(
-      "Not connected",
-    );
-    fireEvent.change(screen.getByLabelText("Amount"), {
-      target: { value: "100" },
-    });
+    expect(screen.getByTestId("burn-connected-address")).toHaveTextContent("Not connected");
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "100" } });
     expect(screen.getByTestId("burn-submit")).toBeDisabled();
     expect(mockBurn).not.toHaveBeenCalled();
   });
 
   it("shows the burn error from the hook", () => {
     mockBurnState.error = new Error("simulation failed");
-    mockUseBalance.mockReturnValue({ data: 500n, loading: false, error: null });
+    mockUseBalance.mockReturnValue({
+      data: 500n,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
 
     render(<BurnScreen walletAddress={ADDRESS} />);
 
-    expect(screen.getByTestId("burn-error")).toHaveTextContent(
-      "simulation failed",
-    );
+    expect(screen.getByTestId("burn-error")).toHaveTextContent("simulation failed");
   });
 
   it("keeps Burn disabled in the dialog until the acknowledgement is checked", () => {
-    mockUseBalance.mockReturnValue({ data: 500n, loading: false, error: null });
+    mockUseBalance.mockReturnValue({
+      data: 500n,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
     render(<BurnScreen walletAddress={ADDRESS} />);
 
     openDialog("100");
@@ -170,6 +182,22 @@ describe("BurnScreen", () => {
 
     fireEvent.click(screen.getByTestId("confirmation-dialog-checkbox"));
     expect(confirm).toBeEnabled();
+  });
+
+  it("closes the dialog on cancel without burning", () => {
+    mockUseBalance.mockReturnValue({
+      data: 500n,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
+    render(<BurnScreen walletAddress={ADDRESS} />);
+
+    openDialog("100");
+    fireEvent.click(screen.getByTestId("confirmation-dialog-cancel"));
+
+    expect(screen.queryByTestId("confirmation-dialog")).not.toBeInTheDocument();
+    expect(mockBurn).not.toHaveBeenCalled();
   });
 
   it("decrements total supply immediately and refetches balance and supply", async () => {
@@ -192,18 +220,42 @@ describe("BurnScreen", () => {
     expect(mockRefetchSupply).toHaveBeenCalledTimes(1);
   });
 
-  it("shows no success receipt and closes the dialog when the burn is rejected", async () => {
-    mockBurn.mockRejectedValue(new Error("User rejected the request"));
-    mockUseBalance.mockReturnValue({ data: 500n, loading: false, error: null });
+  it("does not decrement supply or record history when burn resolves unsuccessful", async () => {
+    mockBurn.mockResolvedValue({ success: false, hash: null });
+    mockUseBalance.mockReturnValue({
+      data: 500n,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
     render(<BurnScreen walletAddress={ADDRESS} />);
 
     openDialog("100");
     confirmBurn();
 
     await waitFor(() => {
-      expect(
-        screen.queryByTestId("confirmation-dialog"),
-      ).not.toBeInTheDocument();
+      expect(mockBurn).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByTestId("burn-success")).not.toBeInTheDocument();
+    expect(screen.getByTestId("burn-total-supply")).toHaveTextContent("1000");
+    expect(screen.queryAllByTestId("transaction-history-row")).toHaveLength(0);
+  });
+
+  it("shows no success receipt and closes the dialog when the burn is rejected", async () => {
+    mockBurn.mockRejectedValue(new Error("User rejected the request"));
+    mockUseBalance.mockReturnValue({
+      data: 500n,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
+    render(<BurnScreen walletAddress={ADDRESS} />);
+
+    openDialog("100");
+    confirmBurn();
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("confirmation-dialog")).not.toBeInTheDocument();
     });
     expect(screen.queryByTestId("burn-success")).not.toBeInTheDocument();
     expect(screen.getByTestId("burn-total-supply")).toHaveTextContent("1000");
@@ -212,13 +264,8 @@ describe("BurnScreen", () => {
   it("warns that burning is irreversible and styles the submit as danger", () => {
     render(<BurnScreen walletAddress={ADDRESS} />);
 
-    expect(screen.getByTestId("burn-irreversible-warning")).toHaveTextContent(
-      /irreversible/i,
-    );
-    expect(screen.getByTestId("burn-submit")).toHaveAttribute(
-      "data-variant",
-      "danger",
-    );
+    expect(screen.getByTestId("burn-irreversible-warning")).toHaveTextContent(/irreversible/i);
+    expect(screen.getByTestId("burn-submit")).toHaveAttribute("data-variant", "danger");
   });
 
   it.each([
@@ -227,7 +274,12 @@ describe("BurnScreen", () => {
     ["1.5", "positive whole number"],
     ["abc", "positive whole number"],
   ])("shows a validation message for %s", (value, message) => {
-    mockUseBalance.mockReturnValue({ data: 500n, loading: false, error: null });
+    mockUseBalance.mockReturnValue({
+      data: 500n,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
     render(<BurnScreen walletAddress={ADDRESS} />);
 
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value } });
@@ -242,7 +294,12 @@ describe("BurnScreen", () => {
   });
 
   it("MAX fills the full balance and requires confirmation before burning", async () => {
-    mockUseBalance.mockReturnValue({ data: 500n, loading: false, error: null });
+    mockUseBalance.mockReturnValue({
+      data: 500n,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
     render(<BurnScreen walletAddress={ADDRESS} />);
 
     fireEvent.click(screen.getByTestId("burn-max"));
@@ -260,26 +317,37 @@ describe("BurnScreen", () => {
   });
 
   it("editing the amount after MAX drops the confirmation requirement", () => {
-    mockUseBalance.mockReturnValue({ data: 500n, loading: false, error: null });
+    mockUseBalance.mockReturnValue({
+      data: 500n,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
     render(<BurnScreen walletAddress={ADDRESS} />);
 
     fireEvent.click(screen.getByTestId("burn-max"));
-    fireEvent.change(screen.getByLabelText("Amount"), {
-      target: { value: "100" },
-    });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "100" } });
 
-    expect(
-      screen.queryByTestId("burn-max-confirm-warning"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("burn-max-confirm-warning")).not.toBeInTheDocument();
     expect(screen.getByTestId("burn-submit")).toBeEnabled();
   });
 
   it("disables MAX when balance is unknown or zero", () => {
-    mockUseBalance.mockReturnValue({ data: 0n, loading: false, error: null });
+    mockUseBalance.mockReturnValue({
+      data: 0n,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
     const { rerender } = render(<BurnScreen walletAddress={ADDRESS} />);
     expect(screen.getByTestId("burn-max")).toBeDisabled();
 
-    mockUseBalance.mockReturnValue({ data: null, loading: false, error: null });
+    mockUseBalance.mockReturnValue({
+      data: null,
+      loading: false,
+      error: null,
+      refetch: mockRefetchBalance,
+    });
     rerender(<BurnScreen walletAddress={ADDRESS} />);
     expect(screen.getByTestId("burn-max")).toBeDisabled();
   });

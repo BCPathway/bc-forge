@@ -47,6 +47,10 @@ export interface VestingSchedule {
   endLedger: number;
   releasedAmount: bigint;
   revocable: boolean;
+  /** Added for #1628 — contract fields needed to display schedule state. */
+  startLedger: number;
+  claimableAmount: bigint;
+  revoked: boolean;
 }
 
 /** A milestone tranche: `amount` unlocks at `unlockLedger`, in addition to the linear curve. */
@@ -101,6 +105,9 @@ function toVestingSchedule(raw: RawVestingInfo): VestingSchedule {
     endLedger: Number(raw.schedule.end_ledger),
     releasedAmount: BigInt(raw.schedule.released_amount),
     revocable: raw.schedule.revocable,
+    startLedger: Number(raw.start_ledger),
+    claimableAmount: BigInt(raw.claimable_amount),
+    revoked: raw.revoked,
   };
 }
 

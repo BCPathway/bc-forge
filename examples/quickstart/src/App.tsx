@@ -14,9 +14,10 @@ import { StrKey } from '@stellar/stellar-sdk';
 // Type for mint data from indexer
 interface MintData {
   id: string;
-  from: string;
   to: string;
   amount: string;
+  ledger: number;
+  txHash: string;
   createdAt: string;
 }
 
@@ -61,12 +62,16 @@ function ConfigForm({
   config,
   onConfigChange,
   isConnected,
+  walletPending = false,
+  walletError,
   onConnect,
   onDisconnect,
 }: {
   config: AppConfig;
   onConfigChange: (config: Partial<AppConfig>) => void;
   isConnected: boolean;
+  walletPending?: boolean;
+  walletError?: string | null;
   onConnect: () => void;
   onDisconnect: () => void;
 }) {
@@ -135,7 +140,7 @@ function ConfigForm({
         </button>
         
         {isConnected && (
-          <button className="btn btn-secondary" onClick={onDisconnect}>
+          <button className="btn btn-secondary" onClick={onDisconnect} disabled={walletPending}>
             Disconnect
           </button>
         )}
@@ -207,8 +212,15 @@ function WalletStatus({ address, isConnected }: { address?: string; isConnected:
 }
 
 // Token info component
-function TokenInfo() {
-  const { data, loading, error } = useBcForgeToken();
+function TokenInfo({
+  data,
+  loading,
+  error,
+}: {
+  data: { name: string; symbol: string; decimals: number } | null;
+  loading: boolean;
+  error: Error | null;
+}) {
 
   if (loading) {
     return (
@@ -262,7 +274,17 @@ function TokenInfo() {
 }
 
 // Balance display component
-function BalanceDisplay({ address }: { address?: string }) {
+function BalanceDisplay({
+  address,
+  decimals,
+  precisionLoading,
+  precisionError,
+}: {
+  address?: string;
+  decimals?: number;
+  precisionLoading: boolean;
+  precisionError: Error | null;
+}) {
   const { data, loading, error, refetch } = useBalance(address);
 
   if (loading) {
@@ -298,8 +320,20 @@ function BalanceDisplay({ address }: { address?: string }) {
     );
   }
 
-  // Format balance with decimals (assuming 7 decimals default)
-  const formattedBalance = formatBalance(data, 7);
+  if (decimals === undefined) {
+    return (
+      <div className="card">
+        <h2>Balance</h2>
+        <div className={precisionError ? 'error-message' : 'loading'}>
+          {precisionLoading
+            ? 'Loading token precision...'
+            : `Token precision unavailable${precisionError ? `: ${precisionError.message}` : ''}`}
+        </div>
+      </div>
+    );
+  }
+
+  const formattedBalance = formatBalance(data, decimals);
 
   return (
     <div className="card">
@@ -318,45 +352,67 @@ function BalanceDisplay({ address }: { address?: string }) {
 }
 
 // Recent mints component
-function RecentMints({ indexerUrl, indexerToken }: { indexerUrl: string; indexerToken: string }) {
+function RecentMints({
+  indexerUrl,
+  indexerToken,
+  decimals,
+  precisionLoading,
+  precisionError,
+}: {
+  indexerUrl: string;
+  indexerToken: string;
+  decimals?: number;
+  precisionLoading: boolean;
+  precisionError: Error | null;
+}) {
   const [mints, setMints] = useState<MintData[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchMints = useCallback(async () => {
-    if (!indexerUrl) return;
-    
+  const fetchMints = useCallback(async (signal?: AbortSignal) => {
+    if (!indexerUrl) {
+      setMints([]);
+      setError(null);
+      return;
+    }
+
     setLoading(true);
     setError(null);
-    
+
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
       };
-      
+
       if (indexerToken) {
         headers['Authorization'] = `Bearer ${indexerToken}`;
       }
-      
+
       const response = await fetch(`${indexerUrl}/api/v1/mints?limit=10`, {
         headers,
+        signal,
       });
-      
+
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
-      
+
       const data = await response.json();
+      if (signal?.aborted) return;
       setMints(data.data || []);
     } catch (err) {
+      if (signal?.aborted) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'Failed to fetch mints');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [indexerUrl, indexerToken]);
 
   useEffect(() => {
-    fetchMints();
+    const controller = new AbortController();
+    void fetchMints(controller.signal);
+    return () => controller.abort();
   }, [fetchMints]);
 
   if (loading) {
@@ -402,14 +458,21 @@ function RecentMints({ indexerUrl, indexerToken }: { indexerUrl: string; indexer
             <li key={mint.id} className="mint-item">
               <div className="mint-info">
                 <span className="mint-address">
-                  {formatAddress(mint.from)} → {formatAddress(mint.to)}
+                  Recipient: {formatAddress(mint.to)}
                 </span>
                 <span className="mint-time">
                   {new Date(mint.createdAt).toLocaleString()}
                 </span>
+                <span className="mint-time">
+                  Ledger {mint.ledger} · Tx {formatAddress(mint.txHash)}
+                </span>
               </div>
               <span className="mint-amount">
-                {formatAmount(mint.amount, 7)}
+                {decimals !== undefined
+                  ? formatAmount(mint.amount, decimals)
+                  : precisionLoading
+                    ? 'Loading token precision...'
+                    : `Token precision unavailable${precisionError ? `: ${precisionError.message}` : ''}`}
               </span>
             </li>
           ))}
@@ -428,6 +491,7 @@ function AppContent({
   onConfigChange: (partial: Partial<AppConfig>) => void 
 }) {
   const client = useBcForgeClient();
+  const tokenMetadata = useBcForgeToken();
   
   // We need to access the wallet adapter from the client
   // Since the client is created in the provider, we'll manage wallet state here
@@ -444,6 +508,9 @@ function AppContent({
     }
 
     try {
+      const adapter = walletAdapter ?? new FreighterAdapter();
+      client.setWalletAdapter(adapter);
+      setWalletAdapter(adapter);
       const address = await client.connectWallet();
       if (address) {
         setWalletAddress(address);
@@ -456,6 +523,8 @@ function AppContent({
   }, [client, walletAdapter]);
 
   const disconnectWallet = useCallback(async () => {
+    setWalletError(null);
+    setWalletPending(true);
     try {
       await client.disconnectWallet();
       setWalletAddress(undefined);
@@ -472,6 +541,8 @@ function AppContent({
         config={config}
         onConfigChange={onConfigChange}
         isConnected={!!walletAddress}
+        walletPending={walletPending}
+        walletError={walletError}
         onConnect={connectWallet}
         onDisconnect={disconnectWallet}
       />
@@ -483,13 +554,21 @@ function AppContent({
 
       <WalletStatus address={walletAddress} isConnected={!!walletAddress} />
 
-      <TokenInfo />
+      <TokenInfo {...tokenMetadata} />
 
-      <BalanceDisplay address={walletAddress} />
+      <BalanceDisplay
+        address={walletAddress}
+        decimals={tokenMetadata.data?.decimals}
+        precisionLoading={tokenMetadata.loading}
+        precisionError={tokenMetadata.error}
+      />
 
       <RecentMints
         indexerUrl={config.indexerUrl}
         indexerToken={config.indexerToken}
+        decimals={tokenMetadata.data?.decimals}
+        precisionLoading={tokenMetadata.loading}
+        precisionError={tokenMetadata.error}
       />
     </>
   );
@@ -507,10 +586,10 @@ interface AppConfig {
 // Main App component with provider
 function App() {
   const [config, setConfig] = useState<AppConfig>({
-    contractId: '',
-    rpcUrl: 'https://soroban-testnet.stellar.org',
-    networkPassphrase: 'Test SDF Network ; September 2015',
-    indexerUrl: '',
+    contractId: import.meta.env.VITE_CONTRACT_ID ?? '',
+    rpcUrl: import.meta.env.VITE_RPC_URL ?? 'https://soroban-testnet.stellar.org',
+    networkPassphrase: import.meta.env.VITE_NETWORK_PASSPHRASE ?? 'Test SDF Network ; September 2015',
+    indexerUrl: import.meta.env.VITE_INDEXER_URL ?? '',
     indexerToken: '',
   });
 
@@ -530,7 +609,7 @@ function App() {
       </header>
 
       {contractReady ? (
-        <BcForgeProvider config={{
+        <BcForgeProvider key={config.contractId} config={{
           rpcUrl: config.rpcUrl,
           networkPassphrase: config.networkPassphrase,
           contractId: config.contractId,
@@ -566,7 +645,7 @@ function formatAddress(address: string): string {
 }
 
 function formatBalance(balance: bigint, decimals: number): string {
-  const divisor = BigInt(10 ** decimals);
+  const divisor = 10n ** BigInt(decimals);
   const whole = balance / divisor;
   const fractional = balance % divisor;
   

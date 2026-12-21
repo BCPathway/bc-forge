@@ -15,6 +15,9 @@ use soroban_sdk::{
 /// Basis-point denominator (100% = 10_000).
 pub const BPS_DENOMINATOR: u32 = 10_000;
 
+const INSTANCE_TTL_THRESHOLD: u32 = 17_280; // ~1 day at 5s/ledger
+const INSTANCE_TTL_BUMP: u32 = 120_960; // ~7 days at 5s/ledger
+
 /// Minimal SEP-41 surface used by the sweeper.
 #[contractclient(name = "TokenClient")]
 pub trait TokenInterface {
@@ -62,12 +65,20 @@ pub enum SweeperError {
     BelowThreshold = 5,
     RateLimited = 6,
     Unauthorized = 7,
+    MathOverflow = 8,
 }
 
 #[contract]
 pub struct FeeSweeperContract;
 
+fn bump_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_BUMP);
+}
+
 fn read_config(env: &Env) -> Result<SweeperConfig, SweeperError> {
+    bump_instance(env);
     env.storage()
         .instance()
         .get(&DataKey::Config)
@@ -75,6 +86,7 @@ fn read_config(env: &Env) -> Result<SweeperConfig, SweeperError> {
 }
 
 fn read_admin(env: &Env) -> Result<Address, SweeperError> {
+    bump_instance(env);
     env.storage()
         .instance()
         .get(&DataKey::Admin)
@@ -102,8 +114,14 @@ fn validate(config: &SweeperConfig) -> Result<(), SweeperError> {
 /// Splits `balance` into `(treasury, vault)`; the vault gets the remainder so
 /// the two always sum to `balance` (no dust is stranded).
 pub fn compute_split(balance: i128, split_bps: u32) -> (i128, i128) {
-    let treasury = balance * i128::from(split_bps) / i128::from(BPS_DENOMINATOR);
-    (treasury, balance - treasury)
+    if balance <= 0 {
+        return (0, 0);
+    }
+    let treasury = balance
+        .saturating_mul(i128::from(split_bps))
+        / i128::from(BPS_DENOMINATOR);
+    let vault = balance.saturating_sub(treasury);
+    (treasury, vault)
 }
 
 #[contractimpl]
@@ -114,11 +132,21 @@ impl FeeSweeperContract {
         }
         admin.require_auth();
         validate(&config)?;
+
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Config, &config);
         env.storage()
             .instance()
             .set(&DataKey::Keepers, &Vec::<Address>::new(&env));
+        bump_instance(&env);
+        Ok(())
+    }
+
+    pub fn set_admin(env: Env, admin: Address, new_admin: Address) -> Result<(), SweeperError> {
+        require_admin(&env, &admin)?;
+        new_admin.require_auth();
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
+        bump_instance(&env);
         Ok(())
     }
 
@@ -126,6 +154,7 @@ impl FeeSweeperContract {
         require_admin(&env, &admin)?;
         validate(&config)?;
         env.storage().instance().set(&DataKey::Config, &config);
+        bump_instance(&env);
         Ok(())
     }
 
@@ -137,6 +166,7 @@ impl FeeSweeperContract {
             keepers.push_back(keeper);
         }
         env.storage().instance().set(&DataKey::Keepers, &keepers);
+        bump_instance(&env);
         Ok(())
     }
 
@@ -149,10 +179,12 @@ impl FeeSweeperContract {
             }
         }
         env.storage().instance().set(&DataKey::Keepers, &out);
+        bump_instance(&env);
         Ok(())
     }
 
     pub fn get_keepers(env: Env) -> Vec<Address> {
+        bump_instance(&env);
         env.storage()
             .instance()
             .get(&DataKey::Keepers)
@@ -182,6 +214,9 @@ impl FeeSweeperContract {
         let last_key = DataKey::LastSweep(token.clone());
         if !is_keeper {
             if let Some(last) = env.storage().persistent().get::<_, u32>(&last_key) {
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&last_key, INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_BUMP);
                 if now < last.saturating_add(config.min_interval_ledgers) {
                     return Err(SweeperError::RateLimited);
                 }
@@ -196,15 +231,20 @@ impl FeeSweeperContract {
         }
 
         let (treasury_amount, vault_amount) = compute_split(balance, config.split_bps);
-        env.storage().persistent().set(&last_key, &now);
 
         if treasury_amount > 0 {
             client.transfer(&this, &config.treasury, &treasury_amount);
         }
         if vault_amount > 0 {
-            client.approve(&this, &config.vault, &vault_amount, &(now + 1));
+            let expiration_ledger = now.saturating_add(1);
+            client.approve(&this, &config.vault, &vault_amount, &expiration_ledger);
             VaultClient::new(&env, &config.vault).deposit(&this, &vault_amount);
         }
+
+        env.storage().persistent().set(&last_key, &now);
+        env.storage()
+            .persistent()
+            .extend_ttl(&last_key, INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_BUMP);
 
         env.events().publish(
             (symbol_short!("swept"), token),

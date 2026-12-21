@@ -278,4 +278,41 @@ describe("Smoke Test Command (#704, #706)", () => {
       expect(sleep).not.toHaveBeenCalled();
     });
   });
+
+  describe("createSmokeTestCommand exit code propagation (#1572)", () => {
+    it("sets process.exitCode = 1 on failure even when --json is omitted", async () => {
+      const { createSmokeTestCommand } = await import("../commands/smoke-test.js");
+      const { logger } = await import("../utils/logger.js");
+      const errSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+      const { Keypair } = await import("@stellar/stellar-sdk");
+      vi.mocked(Keypair.fromSecret).mockImplementationOnce(() => {
+        throw new Error("Invalid secret key");
+      });
+
+      const validContractId =
+        "CCJZ5DGASBWQXR5MPFCJXMBI333XE5U3FSJTNQU7RIKE3P5GN2K2WYD5";
+      const prevExitCode = process.exitCode;
+      process.exitCode = undefined;
+      try {
+        const cmd = createSmokeTestCommand();
+        await cmd.parseAsync([
+          "node",
+          "smoke-test",
+          "--contract-id",
+          validContractId,
+          "--source",
+          "INVALID",
+          "--rpc-url",
+          MOCK_RPC_URL,
+          "--network-passphrase",
+          MOCK_NETWORK_PASSPHRASE,
+        ]);
+        expect(process.exitCode).toBe(1);
+        expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("Smoke test error"));
+      } finally {
+        process.exitCode = prevExitCode;
+        errSpy.mockRestore();
+      }
+    });
+  });
 });

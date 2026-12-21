@@ -230,6 +230,21 @@ The written file looks like:
 
 ---
 
+### `wizard`, `fund` and `snapshot`
+
+```bash
+# Prompts for network and key, writes .bc-forge.json and .env, funds on test networks
+bc-forge wizard
+
+# Top up an account that is below 10 XLM; --watch 60 keeps monitoring
+bc-forge fund --address G... --min-balance 10
+
+# Instance storage plus the balances you name
+bc-forge snapshot --contract C... --balance G... --output state.json
+```
+
+`fund` refuses mainnet. Because Friendbot only creates accounts, an existing low account is topped up by merging a newly funded throwaway account into it. `snapshot` cannot list persistent keys through RPC: name them with `--balance` or `--key <base64 ScVal>`.
+
 ### `check-status`
 
 Pings all deployed contracts defined under `contracts` in `.bc-forge.json` via Soroban RPC and reports latency and reachability status.

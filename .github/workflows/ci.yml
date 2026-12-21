@@ -79,6 +79,9 @@ jobs:
       - name: Lint Soroban public functions for TTL extension and panic guidelines (#959)
         run: python3 scripts/check_soroban_ttl_and_panic.py
 
+      - name: Test Soroban TTL and panic lint
+        run: python3 -m unittest scripts/test_check_soroban_ttl_and_panic.py
+
       - name: Run multi-sig tests
         if: github.event_name == 'pull_request'
         run: cargo test -p bc-forge-admin
@@ -277,6 +280,10 @@ jobs:
           python3 scripts/check_event_parity.py
           python3 -m unittest scripts/test_check_event_parity.py
 
+      - name: Verify Event & Indexing Reference is up to date
+        working-directory: .
+        run: python3 scripts/generate_event_reference.py --check
+
       - name: Run tests
         run: npm test
 
@@ -305,6 +312,10 @@ jobs:
         run: npm ci
         working-directory: .
 
+      - name: Build SDK dependency
+        run: npm run build --workspace @bc-forge/sdk
+        working-directory: .
+
       - name: Build
         run: npm run build
 
@@ -314,6 +325,10 @@ jobs:
       - name: Map sample release tags to one publisher
         working-directory: .
         run: node --test scripts/validate-tag.test.mjs
+
+      - name: Verify CLI Reference is up to date
+        working-directory: .
+        run: node scripts/generate_cli_reference.mjs --check
 
   # ─── React Package CI (#896) ────────────────────────────────────────────
   # @bc-forge/react wraps @bc-forge/sdk, so the workspace SDK is built first
@@ -340,6 +355,12 @@ jobs:
 
       - name: Build SDK dependency
         run: npm run build --workspace @bc-forge/sdk
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
 
       - name: Run tests
         run: npm test
@@ -525,3 +546,55 @@ jobs:
         with:
           name: docs-site
           path: docs/.vitepress/dist
+
+
+  # ─── Examples build (#1588) ────────────────────────────────────────────────
+  examples:
+    name: Examples Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Build SDK and React
+        run: |
+          npm run build -w @bc-forge/sdk
+          npm run build -w @bc-forge/react
+
+      - name: Build example apps
+        run: |
+          for dir in examples/*; do
+            if [ -f "$dir/package.json" ]; then
+              echo "Building $dir"
+              (cd "$dir" && npm ci && npm run build)
+            fi
+          done
+
+  # ─── Script unit tests (#1587) ─────────────────────────────────────────────
+  script-tests:
+    name: Script Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Run script unit tests
+        run: |
+          python3 -m unittest scripts/test_check_event_parity.py
+          python3 -m unittest scripts/test_check_wasm_size.py
+          python3 -m unittest scripts/test_check_crate_cycles.py
+          python3 -m unittest scripts/test_check_doc_links.py
