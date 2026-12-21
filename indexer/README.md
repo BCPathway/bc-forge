@@ -758,3 +758,7 @@ event is missing.
 - A webhook delivery that fails twice is queued in `WebhookDelivery` and retried after 30s, 60s and 120s (five attempts in total). Exhausted or permanently rejected (4xx other than 408 and 429) deliveries stay there with `status = 'dead'`. Delivery is at-least-once and unordered, and assumes a single indexer instance.
 - `GET /api/v1/analytics/daily?from=YYYY-MM-DD&to=YYYY-MM-DD` returns total supply and active addresses per finished UTC day. The rollup job runs at startup and hourly.
 - On a ledger hash mismatch, all indexed events, supply points and daily rows after the last common ledger are deleted and affected holder balances are rebuilt.
+
+## Prometheus metrics
+
+`GET /metrics` returns the Prometheus text format: `bc_forge_indexer_ledger_lag`, `bc_forge_indexer_events_processed_total{type}`, `bc_forge_indexer_rpc_latency_seconds{method}`, `bc_forge_indexer_rpc_errors_total{method}` and the default Node.js process metrics. It needs no API token, so restrict access at the network level.

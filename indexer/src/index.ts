@@ -10,6 +10,7 @@ import { versionHandler } from "./version";
 import { disconnectPrismaClient } from "./lib/prisma";
 import { logFatalIndexerError, logShutdown, logStartup } from "./lib/lifecycle";
 import dotenv from "dotenv";
+import { metricsHandler } from "./metrics";
 
 dotenv.config();
 
@@ -35,6 +36,12 @@ app.get("/healthz", (req, res) => {
 // the /api/v1 router. Reports only the BUILD_* allowlist, never other env vars.
 app.get("/version", (req, res) => {
   versionHandler(req, res);
+});
+
+// Prometheus scrape target, unauthenticated like /health. Keep it off the
+// public internet.
+app.get('/metrics', (req, res) => {
+  void metricsHandler(req, res);
 });
 
 // JSON error handler (registered after all routes).

@@ -23,6 +23,9 @@ import { createCompletionsCommand } from "./commands/completions.js";
 import { createWizardCommand } from "./commands/wizard.js";
 import { createSnapshotCommand } from "./commands/snapshot.js";
 import { createFundCommand } from "./commands/fund.js";
+import { createDiffCommand } from "./commands/diff.js";
+import { createGenerateMockCommand } from "./commands/generate-mock.js";
+import { createEstimateGasCommand } from "./commands/estimate-gas.js";
 import { addNetworkOptions, attachNetworkResolution } from "./network.js";
 
 const VERSION = "0.1.0";
@@ -78,7 +81,10 @@ export function buildProgram(): Command {
     .addCommand(createCompletionsCommand())
     .addCommand(createWizardCommand())
     .addCommand(createSnapshotCommand())
-    .addCommand(createFundCommand());
+    .addCommand(createFundCommand())
+    .addCommand(createDiffCommand())
+    .addCommand(createGenerateMockCommand())
+    .addCommand(createEstimateGasCommand());
 
   return program;
 }

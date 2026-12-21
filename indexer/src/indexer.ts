@@ -5,7 +5,11 @@ import { publishIndexerEvent } from "./events";
 import { applyLedgerEventAggregates, type AggregateStore } from "./aggregates";
 import type { LedgerEvent } from "./ledger";
 import { logger } from "./lib/logger";
-import { setLatestNetworkLedger } from "./metrics";
+import {
+  setIndexedLedger,
+  setLatestNetworkLedger,
+  timeRpc,
+} from "./metrics";
 import {
   hasContinuousParentChain,
   reconcileLedgerCursor,
@@ -49,9 +53,12 @@ export async function runIndexer() {
   // 2. Continuous loop
   while (true) {
     try {
-      const currentLedger = (await server.getLatestLedger()).sequence;
+      const currentLedger = (
+        await timeRpc("getLatestLedger", () => server.getLatestLedger())
+      ).sequence;
 
       setLatestNetworkLedger(currentLedger);
+      setIndexedLedger(startLedger - 1);
       const lag = Math.max(0, currentLedger - (startLedger - 1));
       if (lag > LAG_THRESHOLD) {
         logger.warn("indexer lag threshold exceeded", {
@@ -73,7 +80,7 @@ export async function runIndexer() {
       logger.info("indexing ledger range", { startLedger, endLedger });
 
       const ledgerStart = Math.max(1, startLedger - 1);
-      const ledgers = await fetchLedgerRange(server, ledgerStart, endLedger);
+      const ledgers = await timeRpc("getLedgers", () => fetchLedgerRange(server, ledgerStart, endLedger));
       const coordinates = ledgers
         .filter(
           (ledger) =>
@@ -108,11 +115,8 @@ export async function runIndexer() {
         );
       }
 
-      const events = await fetchWindowEvents(
-        server,
-        startLedger,
-        endLedger,
-        CONTRACT_ID as string,
+      const events = await timeRpc("getEvents", () =>
+        fetchWindowEvents(server, startLedger, endLedger, CONTRACT_ID as string),
       );
 
       for (const event of events) {
@@ -140,6 +144,7 @@ export async function runIndexer() {
       lastLedger = { id: 1, ...latestCoordinate };
 
       startLedger = endLedger + 1;
+      setIndexedLedger(endLedger);
 
       // Small delay to avoid hammering the RPC
       await new Promise((resolve) => setTimeout(resolve, 1000));

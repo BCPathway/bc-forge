@@ -3,6 +3,7 @@ import { getPrismaClient } from "./lib/prisma";
 import { logger } from "./lib/logger";
 import { validateWebhookUrl } from "./lib/urlSafety";
 import { enqueueFailedDelivery, WebhookHttpError } from "./webhooks/retryQueue";
+import { eventsProcessed } from "./metrics";
 
 export type IndexerEventType =
   | "mint"
@@ -218,6 +219,7 @@ export async function deliverIndexerEventToWebhooks(
  * ledger ingestion.
  */
 export function publishIndexerEvent(event: IndexerEvent): void {
+  eventsProcessed.inc({ type: event.type });
   eventBus.emit("event", event);
 
   const delivery = deliverIndexerEventToWebhooks(event)

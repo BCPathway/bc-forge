@@ -245,6 +245,21 @@ bc-forge snapshot --contract C... --balance G... --output state.json
 
 `fund` refuses mainnet. Because Friendbot only creates accounts, an existing low account is topped up by merging a newly funded throwaway account into it. `snapshot` cannot list persistent keys through RPC: name them with `--balance` or `--key <base64 ScVal>`.
 
+### `diff`, `generate-mock` and `estimate-gas`
+
+```bash
+# Colorized storage changes between two JSON snapshots (--json, --exit-code)
+bc-forge diff before.json after.json
+
+# MockBcForgeClient fixture from a deployed token; --address adds balances
+bc-forge generate-mock --contract C... --address G... --out fixture.ts
+
+# Simulate a call. Arguments are <type>:<value>
+bc-forge estimate-gas transfer address:G... address:G... i128:100 --contract C... --source G...
+```
+
+`estimate-gas` prints CPU instructions, disk read and write bytes and fees. Soroban RPC does not report memory use, so no RAM figure is shown.
+
 ### `check-status`
 
 Pings all deployed contracts defined under `contracts` in `.bc-forge.json` via Soroban RPC and reports latency and reachability status.
