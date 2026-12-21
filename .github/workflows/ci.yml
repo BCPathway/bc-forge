@@ -290,6 +290,9 @@ jobs:
       - name: Run indexer API load test (#961)
         run: npm run load-test
 
+      - name: Check OpenAPI/Express route drift (#1674)
+        run: python3 scripts/check_route_drift.py
+
   # ─── TypeScript CLI CI ──────────────────────────────────────────────────
   cli:
     name: TypeScript CLI
