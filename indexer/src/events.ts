@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { getPrismaClient } from "./lib/prisma";
 import { logger } from "./lib/logger";
 import { validateWebhookUrl } from "./lib/urlSafety";
+import { enqueueFailedDelivery, WebhookHttpError } from "./webhooks/retryQueue";
 
 export type IndexerEventType =
   | "mint"
@@ -59,10 +60,8 @@ function getRetryDelayMs(): number {
 
 function delay(ms: number): Promise<void> {
   if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    timer.unref?.();
-  });
+  // Keep this timer referenced: an awaited delivery must reach its retry.
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function isValidWebhookUrl(rawUrl: string): boolean {
@@ -89,9 +88,26 @@ export function subscribeIndexerEvents(
   };
 }
 
+/** POST one serialized event to a webhook URL. */
+export function postWebhook(
+  url: string,
+  body: string,
+  eventType: string,
+): Promise<Response> {
+  return webhookFetch(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-indexer-event": eventType,
+    },
+    body,
+    signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
+  });
+}
+
 /**
- * Deliver one event to one webhook, retrying exactly once after a failed
- * request or non-2xx response.
+ * Deliver one event to one webhook, retrying once immediately. A delivery that
+ * still fails goes to the persistent retry queue.
  */
 async function deliverWebhook(
   target: WebhookTarget,
@@ -120,19 +136,11 @@ async function deliverWebhook(
         return;
       }
 
-      const response = await webhookFetch(target.url, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-indexer-event": event.type,
-        },
-        body: payload,
-        signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-      });
+      const response = await postWebhook(target.url, payload, event.type);
 
       if (!response.ok) {
         void response.body?.cancel().catch(() => undefined);
-        throw new Error(`HTTP ${response.status}`);
+        throw new WebhookHttpError(response.status);
       }
 
       void response.body?.cancel().catch(() => undefined);
@@ -164,6 +172,22 @@ async function deliverWebhook(
     eventType: event.type,
     error: formatError(lastError),
   });
+
+  try {
+    await enqueueFailedDelivery(
+      target.id,
+      event.type,
+      payload,
+      MAX_WEBHOOK_ATTEMPTS,
+      lastError,
+    );
+  } catch (error: unknown) {
+    logger.error("failed to queue webhook delivery", {
+      webhookId: target.id,
+      eventType: event.type,
+      error,
+    });
+  }
 }
 
 /**
