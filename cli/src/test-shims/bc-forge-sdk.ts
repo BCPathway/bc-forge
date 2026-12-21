@@ -56,6 +56,34 @@ export class bcForgeClient {
     return { success: true, hash: "mock-pause" };
   }
 
+  async getDecimals(): Promise<number> {
+    return 7;
+  }
+
+  async getMaxSupply(): Promise<bigint | null> {
+    return 1_000_000_000n;
+  }
+
+  async setMaxSupply(
+    _maxSupply: bigint,
+    _source?: unknown
+  ): Promise<TransactionResult> {
+    return { success: true, hash: "mock-set-max-supply" };
+  }
+
+  async isFrozen(_account: string): Promise<boolean> {
+    return false;
+  }
+
+  async transfer(
+    _from: string,
+    _to: string,
+    _amount: bigint,
+    _source?: unknown
+  ): Promise<TransactionResult> {
+    return { success: true, hash: "mock-transfer" };
+  }
+
   async unpause(_source?: unknown): Promise<TransactionResult> {
     return { success: true, hash: "mock-unpause" };
   }

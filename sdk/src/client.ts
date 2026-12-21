@@ -350,20 +350,41 @@ export class bcForgeClient {
   }
 
   /**
-   * Get the maximum token supply (ceiling). Returns `null` if no cap is set
-   * (i.e., unlimited supply), or the cap value in base units.
+   * Get the maximum token supply (ceiling). Returns `null` when the cap is
+   * effectively unbounded (the contract stores `i128::MAX` when no cap has been
+   * configured), or the exact cap value in base units. RPC/contract failures
+   * propagate so callers can distinguish an unavailable cap from an unbounded
+   * one instead of displaying a fabricated zero.
    *
-   * @returns Maximum supply as bigint, or null if unlimited
+   * @returns Maximum supply as bigint, or null if unbounded
    */
   async getMaxSupply(): Promise<bigint | null> {
-    try {
-      const result = await this.queryContract('get_max_supply', []);
-      const maxSupply = BigInt(scValToNative(result) as string | number | bigint);
-      return maxSupply;
-    } catch {
-      // If the contract doesn't have get_max_supply, assume unlimited
-      return null;
+    const result = await this.queryContract('get_max_supply', []);
+    const maxSupply = BigInt(scValToNative(result) as string | number | bigint);
+    const I128_MAX = (1n << 127n) - 1n;
+    return maxSupply === I128_MAX ? null : maxSupply;
+  }
+
+  /**
+   * Set the maximum token supply cap (Minter/Admin-only). The cap is expressed
+   * in exact base units; the contract rejects negative values.
+   *
+   * @param maxSupply - New cap in base units (0n clears the practical cap)
+   * @param source    - Minter/Admin keypair (or connected wallet adapter)
+   */
+  async setMaxSupply(
+    maxSupply: bigint,
+    source?: Keypair,
+  ): Promise<TransactionResult> {
+    if (maxSupply < 0n) {
+      throw new Error('Max supply cannot be negative');
     }
+    const signerAddress = this.getSignerAddress(source);
+    return this.invokeContract(
+      'set_max_supply',
+      [addressToScVal(signerAddress), i128ToScVal(maxSupply)],
+      source,
+    );
   }
 
   /**
@@ -807,6 +828,16 @@ export class bcForgeClient {
   async isPaused(): Promise<boolean> {
     const result = await this.queryContract('is_paused', []);
     return scValToNative(result) as boolean;
+  }
+
+  /**
+   * Read whether an account is frozen (compliance block).
+   *
+   * @param account - Stellar public key or contract address to inspect
+   */
+  async isFrozen(account: string): Promise<boolean> {
+    const result = await this.queryContract('is_frozen', [addressToScVal(account)]);
+    return Boolean(scValToNative(result));
   }
 
   /**

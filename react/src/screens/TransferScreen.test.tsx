@@ -18,6 +18,7 @@ import {
 } from "./TransferScreen";
 
 const mockUseBalance = jest.fn();
+const mockUseIsFrozen = jest.fn();
 const mockRefetch = jest.fn();
 const mockTransfer = jest.fn();
 const mockEstimate = jest.fn();
@@ -41,6 +42,7 @@ jest.mock("@stellar/stellar-sdk", () => ({
 
 jest.mock("../hooks", () => ({
   useBalance: (...args: unknown[]) => mockUseBalance(...args),
+  useIsFrozen: (...args: unknown[]) => mockUseIsFrozen(...args),
   useEstimateFee: () => ({
     estimate: mockEstimate,
     reset: jest.fn(),
@@ -120,7 +122,57 @@ describe("TransferScreen", () => {
       error: null,
       refetch: mockRefetch,
     });
+    mockUseIsFrozen.mockReturnValue({
+      data: false,
+      loading: false,
+      error: null,
+      refetch: jest.fn(),
+    });
     mockTransfer.mockResolvedValue({ success: true, hash: "0xtransferhash" });
+  });
+
+  it("shows a frozen notice and blocks initiation for a frozen account", () => {
+    mockUseBalance.mockReturnValue({
+      data: 1_000n,
+      loading: false,
+      error: null,
+      refetch: mockRefetch,
+    });
+    mockUseIsFrozen.mockReturnValue({
+      data: true,
+      loading: false,
+      error: null,
+      refetch: jest.fn(),
+    });
+
+    render(<TransferScreen walletAddress={ADDRESS} />);
+    expect(screen.getByTestId("transfer-frozen-notice")).toHaveTextContent(
+      /frozen/i,
+    );
+
+    fillForm(DESTINATION, "10");
+    const submit = screen.getByTestId("transfer-submit");
+    expect(submit).toBeDisabled();
+
+    // Forcing a submit event past the disabled button must still not send.
+    fireEvent.submit(submit.closest("form") as HTMLFormElement);
+    expect(mockTransfer).not.toHaveBeenCalled();
+  });
+
+  it("does not show a frozen notice when the account is not frozen", () => {
+    mockUseBalance.mockReturnValue({
+      data: 1_000n,
+      loading: false,
+      error: null,
+      refetch: mockRefetch,
+    });
+
+    render(<TransferScreen walletAddress={ADDRESS} />);
+    expect(
+      screen.queryByTestId("transfer-frozen-notice"),
+    ).not.toBeInTheDocument();
+    fillForm(DESTINATION, "10");
+    expect(screen.getByTestId("transfer-submit")).toBeEnabled();
   });
 
   it("disables submit while disconnected, when the destination is empty, and for invalid or over-balance amounts", () => {

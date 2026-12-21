@@ -1355,11 +1355,12 @@ export function useTotalSupply() {
 }
 
 /**
-/**
  * Hook to fetch the maximum token supply (ceiling).
  *
- * Returns `null` if no cap is set (i.e., unlimited supply), or the cap value
- * in base units. The value is refreshed automatically on mount.
+ * Returns `null` if the cap is unbounded, or the exact cap value in base
+ * units. An RPC/contract failure is surfaced through `error` so callers can
+ * distinguish an unavailable cap from an unbounded or exhausted one. The value
+ * is refreshed automatically on mount and can be refetched after a mint.
  */
 export function useMaxSupply() {
   const client = useBcForgeClient();
@@ -1370,6 +1371,7 @@ export function useMaxSupply() {
   const fetchMaxSupply = useCallback(async () => {
     try {
       setLoading(true);
+      setError(null);
       const maxSupply = await client.getMaxSupply();
       setData(maxSupply);
     } catch (err) {
@@ -1386,6 +1388,88 @@ export function useMaxSupply() {
   }, [fetchMaxSupply]);
 
   return { data, loading, error, refetch: fetchMaxSupply };
+}
+
+export interface UseIsFrozenResult {
+  /** Whether the active account is frozen; `null` until known. */
+  data: boolean | null;
+  loading: boolean;
+  error: Error | null;
+  refetch: () => Promise<void>;
+}
+
+/**
+ * Hook to read whether an account is frozen (compliance block).
+ *
+ * Defaults to the connected wallet address, or accepts an explicit address.
+ * Results from a previous account are discarded when the address changes, so a
+ * slow response for account A can never label account B as frozen/unfrozen.
+ */
+export function useIsFrozen(address?: string): UseIsFrozenResult {
+  const client = useBcForgeClient();
+  const wallet = useWallet();
+  const resolvedAddress =
+    address !== undefined
+      ? address.trim() || undefined
+      : wallet.status === "connected" && wallet.publicKey
+        ? wallet.publicKey.trim()
+        : undefined;
+
+  const [data, setData] = useState<boolean | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const fetchIsFrozen = useCallback(async () => {
+    if (!resolvedAddress) {
+      requestIdRef.current += 1;
+      if (mountedRef.current) {
+        setData(null);
+        setError(null);
+        setLoading(false);
+      }
+      return;
+    }
+
+    const requestId = ++requestIdRef.current;
+    if (mountedRef.current) {
+      setLoading(true);
+      setError(null);
+    }
+    try {
+      const frozen = await client.isFrozen(resolvedAddress);
+      if (mountedRef.current && requestId === requestIdRef.current) {
+        setData(Boolean(frozen));
+        setError(null);
+      }
+    } catch (err) {
+      if (mountedRef.current && requestId === requestIdRef.current) {
+        setData(null);
+        setError(err instanceof Error ? err : new Error(String(err)));
+      }
+    } finally {
+      if (mountedRef.current && requestId === requestIdRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [client, resolvedAddress]);
+
+  useEffect(() => {
+    // Drop any value associated with the previous account before refetching.
+    setData(null);
+    setError(null);
+    void fetchIsFrozen();
+  }, [fetchIsFrozen]);
+
+  return { data, loading, error, refetch: fetchIsFrozen };
 }
 
 /**
