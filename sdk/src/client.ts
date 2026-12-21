@@ -410,6 +410,15 @@ export class bcForgeClient {
     return scValToNative(result) as string;
   }
 
+  /**
+   * Check whether `lock_metadata` has been called, permanently freezing the
+   * token's name and symbol against further updates.
+   */
+  async isMetadataLocked(): Promise<boolean> {
+    const result = await this.queryContract('is_metadata_locked', []);
+    return scValToNative(result) as boolean;
+  }
+
   // ─── Initialization Verification ──────────────────────────────────────────
 
   /**
@@ -2230,7 +2239,6 @@ export class bcForgeClient {
    * failures may be retried; delay grows as baseDelay * 2^(retry index).
    * The base delay can be set to 0 to make tests deterministic and fast.
    */
-  private async withRetry<T>(fn: () => Promise<T>, attempts: number = this.maxRetryAttempts): Promise<T> {
   private async withRetry<T>(
     fn: () => Promise<T>,
     attempts: number = this.maxRetryAttempts,

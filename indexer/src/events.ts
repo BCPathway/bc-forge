@@ -12,7 +12,8 @@ export type IndexerEventType =
   | "wrapperUpdate"
   | "vestingClaim"
   | "splitDistribution"
-  | "splitFailure";
+  | "splitFailure"
+  | "frozenAccount";
 
 export type IndexerEvent = {
   type: IndexerEventType;

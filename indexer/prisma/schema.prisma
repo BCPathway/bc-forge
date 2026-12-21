@@ -163,3 +163,16 @@ model VaultClaim {
   txHash    String   @unique
   createdAt DateTime @default(now())
 }
+
+/// Aggregate freeze state, maintained transactionally by the indexer from
+/// `acc_frz` / `acc_unfrz` events (#1670). A row exists only while the
+/// address is currently frozen; `freezeTxHash` is the transaction that most
+/// recently froze it.
+model FrozenAccount {
+  id           String   @id @default(uuid())
+  address      String   @unique
+  ledger       Int
+  freezeTxHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}

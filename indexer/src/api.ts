@@ -283,6 +283,16 @@ function buildHolderWhere(
 }
 
 /**
+ * Build the Prisma `where` filter object for a FrozenAccount row.
+ */
+function buildFrozenAccountWhere(
+  address: string | undefined,
+  fromLedger: number | undefined,
+): Record<string, unknown> | undefined {
+  return buildHolderWhere(address, fromLedger);
+}
+
+/**
  * Build the Prisma `where` filter object for a SupplyPoint row.
  *
  * Supply points carry a ledger sequence; a `from_ledger` filter matches
@@ -679,6 +689,35 @@ export function createApiRouter(
       }
       const where = buildHolderWhere(address, fromLedger);
       await handlePaginatedList(req, res, getPrismaClient().holder, where);
+    }),
+  );
+
+  /**
+   * GET /frozen-accounts
+   * Retrieve currently frozen addresses (paginated, optionally filtered).
+   *
+   * An address is listed only while frozen; `unfreeze_account` removes its
+   * row rather than flagging it, so this endpoint never needs an `unfrozen`
+   * filter.
+   */
+  router.get(
+    "/frozen-accounts",
+    asyncHandler(async (req, res) => {
+      const address = parseAddress(req.query);
+      const fromLedger = parseFromLedger(req.query);
+      if (fromLedger === null) {
+        res.status(400).json({
+          error: "Invalid from_ledger: must be a non-negative integer",
+        });
+        return;
+      }
+      const where = buildFrozenAccountWhere(address, fromLedger);
+      await handlePaginatedList(
+        req,
+        res,
+        getPrismaClient().frozenAccount,
+        where,
+      );
     }),
   );
 
