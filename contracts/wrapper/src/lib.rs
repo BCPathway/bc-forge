@@ -649,6 +649,7 @@ impl WrapperContract {
     ) -> Result<(), WrapperError> {
         // Ensure only the deployer can initialize the contract
         env.current_contract_address().require_auth();
+        Self::extend_instance_ttl(&env);
 
         if admin::has_admin(&env) {
             return Err(WrapperError::AlreadyInitialized);

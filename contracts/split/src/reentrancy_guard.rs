@@ -30,6 +30,7 @@ impl ReentrancyGuard {
     }
 
     /// Enters the guard, returning `true` if successful or `false` if already entered.
+    // ttl-allow: the reentrancy lock is reset before the contract call completes
     pub fn enter(&self, env: &Env) -> bool {
         let current_state = env
             .storage()
@@ -48,6 +49,7 @@ impl ReentrancyGuard {
     }
 
     /// Exits the guard, releasing the lock.
+    // ttl-allow: the reentrancy lock is reset before the contract call completes
     pub fn exit(&self, env: &Env) {
         env.storage()
             .persistent()
@@ -65,6 +67,7 @@ impl ReentrancyGuard {
     }
 
     /// Requires that the guard is not entered, panicking if it is.
+    // ttl-allow: the reentrancy lock is reset before the contract call completes
     pub fn require_not_entered(&self, env: &Env) {
         assert!(
             self.enter(env),

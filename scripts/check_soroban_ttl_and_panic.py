@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Lint public Soroban functions for TTL extension and avoidable panics (#959).
 
-A public function in contracts/token and contracts/admin is state-changing when
-its body writes storage or calls another function in the same file that does.
+A public function in the token, admin, vesting, split, wrapper, and
+flash_loan_guard contract crates is state-changing when its body writes
+storage or calls another function in the same file that does.
 Each of those functions must either call a TTL helper
 (`extend_instance_ttl`, `extend_storage_ttl_for_key`, or the token wrapper
 `extend_instance_ttl_for_call`) or carry a source comment:
@@ -37,7 +38,7 @@ def is_production_source(path: pathlib.Path) -> bool:
 
 TARGET_FILES = sorted(
     path
-    for crate in ("token", "admin")
+    for crate in ("token", "admin", "vesting", "split", "wrapper", "flash_loan_guard")
     for path in (ROOT / "contracts" / crate / "src").rglob("*.rs")
     if is_production_source(path)
 )
@@ -163,7 +164,7 @@ def main() -> int:
         for failure in failures:
             print(f"  {failure}", file=sys.stderr)
         return 1
-    print("Public token and admin functions satisfy the TTL and panic policy.")
+    print("Public contract functions satisfy the TTL and panic policy.")
     return 0
 
 

@@ -26,15 +26,16 @@ npm install
 
 ### 2. Configure
 
-Edit the configuration in the app UI or set environment variables:
+Edit the configuration in the app UI or set public Vite environment variables before starting the dev server:
 
 | Setting | Description | Example |
 |---------|-------------|---------|
-| **Contract ID** | Your deployed token contract ID | `CABC...XYZ` |
-| **RPC URL** | Soroban RPC endpoint | `https://soroban-testnet.stellar.org` |
-| **Network Passphrase** | Stellar network passphrase | `Test SDF Network ; September 2015` |
-| **Indexer Base URL** | Your indexer API base URL | `https://indexer.example.com` |
-| **Indexer API Token** | Bearer token for authenticated indexer (optional) | `your-secret-token` |
+| `VITE_CONTRACT_ID` | Your deployed token contract ID | `CABC...XYZ` |
+| `VITE_RPC_URL` | Soroban RPC endpoint | `https://soroban-testnet.stellar.org` |
+| `VITE_NETWORK_PASSPHRASE` | Stellar network passphrase | `Test SDF Network ; September 2015` |
+| `VITE_INDEXER_URL` | Your indexer API base URL | `https://indexer.example.com` |
+
+These settings prefill the form and can still be changed at runtime. Vite embeds `VITE_*` values in the client bundle, so only use them for public configuration. Enter an indexer bearer token in the app at runtime; never put it in a `VITE_*` variable.
 
 ### 3. Run Development Server
 
@@ -136,9 +137,9 @@ examples/quickstart/
 
 ## Configuration Details
 
-Configuration lives in the React state in `src/App.tsx`. Change it in the form on the page, or edit the default values in that file. The indexer base URL is the server origin only. The app requests `${indexerUrl}/api/v1/mints` itself.
+Configuration lives in the React state in `src/App.tsx`. The public `VITE_*` values are the initial defaults; change them in the form on the page to override them at runtime. The indexer base URL is the server origin only. The app requests `${indexerUrl}/api/v1/mints` itself. The bearer token is held only in runtime state and must never be supplied as a Vite variable.
 
-For production deployments, consider using environment variables and a proper configuration system.
+For production deployments, only expose non-secret settings through Vite environment variables.
 
 ## Troubleshooting
 
