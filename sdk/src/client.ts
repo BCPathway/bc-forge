@@ -350,6 +350,23 @@ export class bcForgeClient {
   }
 
   /**
+   * Get the maximum token supply (ceiling). Returns `null` if no cap is set
+   * (i.e., unlimited supply), or the cap value in base units.
+   *
+   * @returns Maximum supply as bigint, or null if unlimited
+   */
+  async getMaxSupply(): Promise<bigint | null> {
+    try {
+      const result = await this.queryContract('get_max_supply', []);
+      const maxSupply = BigInt(scValToNative(result) as string | number | bigint);
+      return maxSupply;
+    } catch {
+      // If the contract doesn't have get_max_supply, assume unlimited
+      return null;
+    }
+  }
+
+  /**
    * Get the human-readable token name.
    */
   async getName(): Promise<string> {

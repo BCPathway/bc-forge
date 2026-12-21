@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import type { Keypair } from '@stellar/stellar-sdk';
 import type { TransactionResult } from '@bc-forge/sdk';
 
-import { useMint, useWallet } from '../hooks';
+import { useMint, useMaxSupply, useTotalSupply, useWallet } from '../hooks';
 import { truncatePublicKey } from '../context';
 import { parsePositiveInteger } from '../utils';
 import { Alert } from './Alert';
@@ -106,6 +106,8 @@ export const MintForm: React.FC<MintFormProps> = ({
 }) => {
   const { publicKey, connected } = useWallet();
   const { mint, loading } = useMint();
+  const { data: maxSupply, refetch: refetchMax } = useMaxSupply();
+  const { data: totalSupply, refetch: refetchTotal } = useTotalSupply();
 
   // The recipient is derived rather than synced by an effect: whatever the user
   // typed wins, then the `defaultTo` prop, then the connected wallet's key. That
@@ -199,6 +201,17 @@ export const MintForm: React.FC<MintFormProps> = ({
           <span data-testid="mint-form-account" style={{ fontFamily: 'monospace' }}>
             {connected && publicKey ? truncatePublicKey(publicKey) : 'Not connected'}
           </span>
+        </div>
+      ) : null}
+
+      {/* Max supply and remaining capacity */}
+      {maxSupply !== null || totalSupply !== null ? (
+        <div style={{ fontSize: 12, color: '#6b7280' }}>
+          {maxSupply === null
+            ? 'Unlimited supply'
+            : totalSupply !== null
+              ? `Max: ${maxSupply.toLocaleString()}, current: ${totalSupply.toLocaleString()}, remaining: ${(maxSupply - totalSupply).toLocaleString()}`
+              : `Max: ${maxSupply.toLocaleString()}`}
         </div>
       ) : null}
 
