@@ -59,22 +59,18 @@ impl FlashLoanGuardContract {
     pub fn withdraw(env: Env, user: Address) -> Result<(), FlashLoanError> {
         user.require_auth();
         let current_block = env.ledger().sequence();
-        let key = DataKey::DepositBlock(user.clone());
+        let key = DataKey::DepositBlock(user);
 
-        let deposit_block: u32 = env.storage().persistent().get(&key).unwrap_or(0);
-
-        if current_block <= deposit_block {
-            return Err(FlashLoanError::SameLedgerWithdrawal);
+        match env.storage().persistent().get::<_, u32>(&key) {
+            None => Ok(()),
+            Some(deposit_block) => {
+                if current_block <= deposit_block {
+                    return Err(FlashLoanError::SameLedgerWithdrawal);
+                }
+                env.storage().persistent().remove(&key);
+                Ok(())
+            }
         }
-
-        ttl::extend_storage_ttl_for_key(
-            &env,
-            &key,
-            ttl::BALANCE_LIFETIME_THRESHOLD,
-            ttl::BALANCE_BUMP_AMOUNT,
-        );
-        env.storage().persistent().remove(&key);
-        Ok(())
     }
 }
 

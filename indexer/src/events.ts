@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { getPrismaClient } from "./lib/prisma";
 import { logger } from "./lib/logger";
+import { validateWebhookUrl } from "./lib/urlSafety";
 
 export type IndexerEventType =
   | "mint"
@@ -108,6 +109,16 @@ async function deliverWebhook(
 
   for (let attempt = 1; attempt <= MAX_WEBHOOK_ATTEMPTS; attempt += 1) {
     try {
+      const safety = await validateWebhookUrl(target.url);
+      if (!safety.ok) {
+        logger.warn("webhook delivery blocked by URL safety check", {
+          webhookId: target.id,
+          eventType: event.type,
+          reason: safety.reason,
+        });
+        return;
+      }
+
       const response = await webhookFetch(target.url, {
         method: "POST",
         headers: {

@@ -10,20 +10,21 @@ process.env.CONTRACT_ID ??= 'CCJZ5DGASBWQXR5MPFCJXMBI333XE5U3FSJTNQU7RIKE3P5GN2K
 process.env.INDEXER_API_TOKEN ??= 'test-indexer-api-token';
 
 let processEvent: typeof import('./indexer').processEvent;
+let fetchWindowEvents: typeof import('./indexer').fetchWindowEvents;
 
 before(async () => {
-  ({ processEvent } = await import('./indexer'));
+  ({ processEvent, fetchWindowEvents } = await import('./indexer'));
 });
 
 after(() => {
   setPrismaClientFactoryForTests();
 });
 
-type Row = Record<string, unknown> & { txHash?: string };
+type Row = Record<string, unknown> & { eventId?: string; txHash?: string };
 
 /**
  * In-memory stand-in for the Prisma delegates these events write.
- * A second insert with the same txHash raises P2002, matching the unique index.
+ * A second insert with the same eventId raises P2002, matching the unique index.
  */
 function memoryDatabase() {
   const tables = new Map<string, Map<string, Row>>();
@@ -31,13 +32,13 @@ function memoryDatabase() {
   const delegate = (name: string) => ({
     create: async ({ data }: { data: Row }) => {
       const rows = tables.get(name) ?? new Map<string, Row>();
-      const txHash = data.txHash as string;
-      if (rows.has(txHash)) {
+      const eventId = (data.eventId ?? data.txHash) as string;
+      if (rows.has(eventId)) {
         const error = new Error('unique constraint') as Error & { code: string };
         error.code = 'P2002';
         throw error;
       }
-      rows.set(txHash, data);
+      rows.set(eventId, data);
       tables.set(name, rows);
       return data;
     },
@@ -47,6 +48,7 @@ function memoryDatabase() {
   return {
     tables,
     webhook: { findMany: async () => [] },
+    mint: delegate('mint'),
     vaultDeposit: delegate('vaultDeposit'),
     wrapperUpdate: delegate('wrapperUpdate'),
     vestingClaim: delegate('vestingClaim'),
@@ -54,8 +56,9 @@ function memoryDatabase() {
   };
 }
 
-function contractEvent(topic: string, value: unknown[], txHash: string) {
+function contractEvent(topic: string, value: unknown[], txHash: string, id = txHash) {
   return {
+    id,
     topic: [nativeToScVal(topic, { type: 'symbol' })],
     value: nativeToScVal(value),
     ledger: 42,
@@ -98,6 +101,7 @@ test('decodes vault, wrapper, vesting, and split events and keeps txHash unique'
 
   assert.equal(database.tables.get('vaultDeposit')?.size, 1);
   assert.deepEqual(database.tables.get('vaultDeposit')?.get('deposit-tx'), {
+    eventId: 'deposit-tx',
     caller: 'GCALLER',
     assets: '1000',
     shares: '900',
@@ -105,6 +109,7 @@ test('decodes vault, wrapper, vesting, and split events and keeps txHash unique'
     txHash: 'deposit-tx',
   });
   assert.deepEqual(database.tables.get('wrapperUpdate')?.get('wrap-tx'), {
+    eventId: 'wrap-tx',
     kind: 'wrap',
     caller: 'GWRAPPER',
     amount: '50',
@@ -113,6 +118,7 @@ test('decodes vault, wrapper, vesting, and split events and keeps txHash unique'
     txHash: 'wrap-tx',
   });
   assert.deepEqual(database.tables.get('wrapperUpdate')?.get('unwrap-tx'), {
+    eventId: 'unwrap-tx',
     kind: 'unwrap',
     caller: 'GWRAPPER',
     amount: '20',
@@ -121,6 +127,7 @@ test('decodes vault, wrapper, vesting, and split events and keeps txHash unique'
     txHash: 'unwrap-tx',
   });
   assert.deepEqual(database.tables.get('vestingClaim')?.get('claim-tx'), {
+    eventId: 'claim-tx',
     beneficiary: 'GBENEFICIARY',
     amount: '15',
     ledger: 42,
@@ -128,12 +135,69 @@ test('decodes vault, wrapper, vesting, and split events and keeps txHash unique'
   });
   assert.equal(database.tables.get('splitDistribution')?.size, 1);
   assert.deepEqual(database.tables.get('splitDistribution')?.get('payout-tx'), {
+    eventId: 'payout-tx',
     invoiceId: '7',
     recipient: 'GRECIPIENT',
     amount: '15',
     ledger: 42,
     txHash: 'payout-tx',
   });
+});
+
+test('persists multiple events of the same type emitted in one transaction', async () => {
+  const database = memoryDatabase();
+  setPrismaClientFactoryForTests(() => database as never);
+
+  await processEvent(
+    contractEvent('mint', ['GADMIN', 'GALICE', '100', '100', '100', 1], 'batch-tx', 'ev-1'),
+    database as never,
+  );
+  await processEvent(
+    contractEvent('mint', ['GADMIN', 'GBOB', '200', '200', '300', 1], 'batch-tx', 'ev-2'),
+    database as never,
+  );
+
+  assert.equal(database.tables.get('mint')?.size, 2);
+  assert.equal(database.tables.get('mint')?.get('ev-1')?.to, 'GALICE');
+  assert.equal(database.tables.get('mint')?.get('ev-2')?.to, 'GBOB');
+});
+
+test('fetchWindowEvents paginates through all getEvents cursors within the ledger window', async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const server = {
+    getEvents: async (req: Record<string, unknown>) => {
+      calls.push(req);
+      if (!req.cursor) {
+        return {
+          events: [
+            { id: 'ev-1', ledger: 10, txHash: 'tx-1' },
+            { id: 'ev-2', ledger: 11, txHash: 'tx-2' },
+          ],
+          cursor: 'cursor-1',
+        };
+      }
+      if (req.cursor === 'cursor-1') {
+        return {
+          events: [
+            { id: 'ev-3', ledger: 12, txHash: 'tx-3' },
+            { id: 'ev-4', ledger: 13, txHash: 'tx-4' },
+          ],
+          cursor: 'cursor-2',
+        };
+      }
+      return { events: [], cursor: 'cursor-2' };
+    },
+  };
+
+  const events = await fetchWindowEvents(server as never, 10, 12, 'CONTRACT_1');
+  assert.equal(calls.length, 2);
+  assert.equal('startLedger' in calls[0]!, true);
+  assert.equal('startLedger' in calls[1]!, false);
+  assert.equal(calls[1]?.cursor, 'cursor-1');
+  assert.deepEqual(
+    events.map((e) => e.id),
+    ['ev-1', 'ev-2', 'ev-3'],
+  );
 });
 
 test('does not invent a rate-limit row when no contract topic is emitted', async () => {
