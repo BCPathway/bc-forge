@@ -1256,7 +1256,7 @@ export function useApprove() {
   const [error, setError] = useState<Error | null>(null);
 
   const approve = useCallback(
-    async (from: string, spender: string, amount: bigint, source: Keypair) => {
+    async (from: string, spender: string, amount: bigint, source?: Keypair) => {
       try {
         setLoading(true);
         setError(null);

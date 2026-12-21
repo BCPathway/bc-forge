@@ -279,4 +279,70 @@ describe("ConnectWallet", () => {
 
     expect(localStorage.getItem("bc-forge:walletconnect-session")).toBeNull();
   });
+
+  it("does not auto-reconnect when disconnected externally via useWallet().disconnect() (#1575)", async () => {
+    localStorage.setItem(
+      "bc-forge:walletconnect-session",
+      JSON.stringify({
+        walletName: "freighter",
+        publicKey: FREIGHTER_KEY,
+        connectedAt: Date.now(),
+      }),
+    );
+
+    const ExternalDisconnect: React.FC = () => {
+      const { disconnect } = useWallet();
+      return (
+        <button
+          type="button"
+          data-testid="external-disconnect"
+          onClick={() => void disconnect()}
+        >
+          external-disconnect
+        </button>
+      );
+    };
+
+    render(
+      <BcForgeProvider config={config}>
+        <WalletProvider restoreSession={false}>
+          <ConnectWallet />
+          <WalletProbe />
+          <ExternalDisconnect />
+        </WalletProvider>
+      </BcForgeProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("probe-connected")).toHaveTextContent("true");
+    });
+
+    fireEvent.click(screen.getByTestId("external-disconnect"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("probe-connected")).toHaveTextContent("false");
+    });
+
+    // Must remain disconnected and clear the stored WalletConnect session
+    expect(localStorage.getItem("bc-forge:walletconnect-session")).toBeNull();
+    expect(screen.getByTestId("probe-connected")).toHaveTextContent("false");
+  });
+
+  it("ignores invalid walletName values in persisted WalletConnect session (#1575)", async () => {
+    localStorage.setItem(
+      "bc-forge:walletconnect-session",
+      JSON.stringify({
+        walletName: "not-a-real-wallet",
+        publicKey: FREIGHTER_KEY,
+        connectedAt: Date.now(),
+      }),
+    );
+
+    renderConnected();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("probe-connected")).toHaveTextContent("false");
+    });
+    expect(mockSetWalletAdapter).not.toHaveBeenCalled();
+  });
 });

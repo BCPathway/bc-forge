@@ -101,6 +101,7 @@ import {
   useTokenAllowance,
   useTokenMetadata,
   useTransactionSubmission,
+  type TransactionSubmissionStatus,
   decodeTransactionError,
   useTransfer,
   useVaultDeposit,
@@ -509,7 +510,12 @@ describe("React client hooks", () => {
   });
 
   it("refuses a vault deposit unless the shared wallet state is connected", async () => {
-    mockUseWallet.mockReturnValue({ status: "disconnected" });
+    mockUseWallet.mockReturnValue({
+      status: "disconnected",
+      connected: false,
+      publicKey: null,
+      error: null,
+    });
     const { result } = renderHook(() => useVaultDeposit());
 
     await act(async () => {
@@ -538,7 +544,12 @@ describe("React client hooks", () => {
   });
 
   it("refuses a proposal vote unless the shared wallet state is connected", async () => {
-    mockUseWallet.mockReturnValue({ status: "disconnected" });
+    mockUseWallet.mockReturnValue({
+      status: "disconnected",
+      connected: false,
+      publicKey: null,
+      error: null,
+    });
     const { result } = renderHook(() => useProposalVote());
 
     await act(async () => {
@@ -564,6 +575,7 @@ describe("React client hooks", () => {
         status: "disconnected",
         connected: false,
         publicKey: null,
+        error: null,
       });
       const idle = renderHook(() => useHasRole("Minter" as never, undefined));
       expect(idle.result.current.data).toBeNull();
@@ -610,6 +622,7 @@ describe("React client hooks", () => {
         status: "connected",
         connected: true,
         publicKey: VALID_OWNER,
+        error: null,
       });
       mockClient.getDecimals.mockResolvedValue(7);
     });
@@ -696,6 +709,7 @@ describe("React client hooks", () => {
         status: "disconnected",
         connected: false,
         publicKey: null,
+        error: null,
       });
 
       const { result: disconnectedResult } = renderHook(() =>
@@ -740,6 +754,7 @@ describe("React client hooks", () => {
         status: "connected",
         connected: true,
         publicKey: VALID_OWNER,
+        error: null,
       });
     });
 
@@ -838,6 +853,7 @@ describe("React client hooks", () => {
         status: "connected",
         connected: true,
         publicKey: VALID_OWNER,
+        error: null,
       });
     });
 
@@ -879,6 +895,7 @@ describe("React client hooks", () => {
         status: "disconnected",
         connected: false,
         publicKey: null,
+        error: null,
       });
 
       const { result: disconnected } = renderHook(() => useHasRole(Role.Admin));
@@ -1175,7 +1192,12 @@ describe("React client hooks", () => {
     });
 
     it("transitions to failed and sets helpful error when wallet is disconnected without unhandled rejection", async () => {
-      mockUseWallet.mockReturnValue({ status: "disconnected" });
+      mockUseWallet.mockReturnValue({
+        status: "disconnected",
+        connected: false,
+        publicKey: null,
+        error: null,
+      });
       const onError = jest.fn();
 
       const { result } = renderHook(() =>
@@ -1566,7 +1588,12 @@ describe("React client hooks", () => {
     });
 
     it("rejects when wallet is disconnected", async () => {
-      mockUseWallet.mockReturnValue({ status: "disconnected" });
+      mockUseWallet.mockReturnValue({
+        status: "disconnected",
+        connected: false,
+        publicKey: null,
+        error: null,
+      });
       const { result } = renderHook(() => useExtendContractTtl());
 
       await act(async () => {
@@ -1811,13 +1838,13 @@ describe("React client hooks", () => {
       expect(result.current.status).toBe("Pending");
       expect(result.current.recipients).toHaveLength(2);
 
-      const r1 = result.current.recipients[0];
+      const r1 = result.current.recipients[0]!;
       expect(r1.address).toBe("GRECIPIENT1");
       expect(r1.amount).toBe(6000n);
       expect(r1.percentage).toBe(60);
       expect(r1.claimable).toBe(6000n);
 
-      const r2 = result.current.recipients[1];
+      const r2 = result.current.recipients[1]!;
       expect(r2.address).toBe("GRECIPIENT2");
       expect(r2.amount).toBe(4000n);
       expect(r2.percentage).toBe(40);
@@ -1895,8 +1922,8 @@ describe("React client hooks", () => {
       });
 
       expect(result.current.events).toHaveLength(2);
-      expect(result.current.events[0].id).toBe("1");
-      expect(result.current.events[1].id).toBe("3");
+      expect(result.current.events[0]!.id).toBe("1");
+      expect(result.current.events[1]!.id).toBe("3");
       expect(result.current.error).toBeNull();
     });
 
@@ -1910,8 +1937,8 @@ describe("React client hooks", () => {
       });
 
       expect(result.current.events).toHaveLength(2);
-      expect(result.current.events[0].id).toBe("1");
-      expect(result.current.events[1].id).toBe("2");
+      expect(result.current.events[0]!.id).toBe("1");
+      expect(result.current.events[1]!.id).toBe("2");
     });
 
     it("handles error during event fetch", async () => {

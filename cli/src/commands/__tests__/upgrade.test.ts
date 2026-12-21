@@ -160,4 +160,32 @@ describe("upgrade --simulate storage compatibility check", () => {
     expect(result.success).toBe(false);
     expect(result.message).toContain("Upgrade simulation failed");
   });
+
+  it("sets process.exitCode = 1 on failure when --json is omitted (#1572)", async () => {
+    const { createUpgradeCommand } = await import("../upgrade.js");
+    const { logger } = await import("../../utils/logger.js");
+    const errSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+
+    const prevExitCode = process.exitCode;
+    process.exitCode = undefined;
+    try {
+      const cmd = createUpgradeCommand();
+      await cmd.parseAsync([
+        "node",
+        "upgrade",
+        "--contract-id",
+        "CCJZ5DGASBWQXR5MPFCJXMBI333XE5U3FSJTNQU7RIKE3P5GN2K2WYD5",
+        "--source",
+        "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+        "--to-last-good",
+      ]);
+      expect(process.exitCode).toBe(1);
+      expect(errSpy).toHaveBeenCalledWith(
+        expect.stringContaining("No upgrade history found"),
+      );
+    } finally {
+      process.exitCode = prevExitCode;
+      errSpy.mockRestore();
+    }
+  });
 });
