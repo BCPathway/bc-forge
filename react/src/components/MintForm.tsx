@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import type { Keypair } from '@stellar/stellar-sdk';
 import type { TransactionResult } from '@bc-forge/sdk';
 
-import { useMint, useWallet } from '../hooks';
+import { useMint, useWallet, useMaxSupply, useTotalSupply } from '../hooks';
 import { truncatePublicKey } from '../context';
 import { parsePositiveInteger } from '../utils';
 import { Alert } from './Alert';
@@ -106,6 +106,22 @@ export const MintForm: React.FC<MintFormProps> = ({
 }) => {
   const { publicKey, connected } = useWallet();
   const { mint, loading } = useMint();
+  const { data: maxSupply, loading: maxSupplyLoading, error: maxSupplyError } = useMaxSupply();
+  const { data: totalSupply, loading: totalSupplyLoading, error: totalSupplyError } = useTotalSupply();
+
+  // Remaining mintable capacity = maxSupply - totalSupply (exact bigint arithmetic)
+  // - null maxSupply => unbounded cap => show "unlimited"
+  // - null totalSupply or maxSupplyError or totalSupplyError => unavailable => show nothing
+  // - both available => remaining = maxSupply - totalSupply (clamped at 0)
+  let remainingCapacityText: string | null = null;
+  let remainingCapacityBig: bigint | null = null;
+  if (maxSupply !== null && totalSupply !== null) {
+    remainingCapacityBig = maxSupply > totalSupply ? maxSupply - totalSupply : 0n;
+    remainingCapacityText = remainingCapacityBig.toString();
+  }
+  const hasRemaining = remainingCapacityBig !== null && remainingCapacityBig > 0n;
+  const capUnavailable = maxSupplyError !== null || totalSupplyError !== null;
+  const capUnbounded = maxSupply === null;
 
   // The recipient is derived rather than synced by an effect: whatever the user
   // typed wins, then the `defaultTo` prop, then the connected wallet's key. That
@@ -127,7 +143,14 @@ export const MintForm: React.FC<MintFormProps> = ({
   const recipientValid = trimmedRecipient.length > 0;
   const amountValid = parsePositiveInteger(trimmedAmount) !== null;
   const connectionSatisfied = !requireConnected || connected;
-  const canSubmit = connectionSatisfied && recipientValid && amountValid && !loading;
+  const capLoaded = !maxSupplyLoading && !totalSupplyLoading;
+  const canSubmit =
+    connectionSatisfied &&
+    recipientValid &&
+    amountValid &&
+    !loading &&
+    capLoaded &&
+    (capUnbounded || hasRemaining);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -198,6 +221,34 @@ export const MintForm: React.FC<MintFormProps> = ({
           Signing account:{' '}
           <span data-testid="mint-form-account" style={{ fontFamily: 'monospace' }}>
             {connected && publicKey ? truncatePublicKey(publicKey) : 'Not connected'}
+          </span>
+        </div>
+      ) : null}
+
+      {capUnavailable ? (
+        <Alert variant="warning" title="Supply cap unavailable" onDismiss={() => {}}>
+          Unable to load the supply cap or total supply.
+        </Alert>
+      ) : null}
+
+      {!capUnavailable && !capUnbounded ? (
+        <div style={{ fontSize: 13, color: '#6b7280', paddingTop: 4 }}>
+          Remaining mintable capacity:{' '}
+          <span
+            data-testid="mint-form-remaining-capacity"
+            style={{ fontFamily: 'monospace', fontWeight: 600 }}
+          >
+            {remainingCapacityText ?? '—'}
+          </span>
+          {hasRemaining === false && remainingCapacityBig !== null ? ' (exhausted)' : null}
+        </div>
+      ) : null}
+
+      {capUnbounded && !capUnavailable ? (
+        <div style={{ fontSize: 13, color: '#6b7280', paddingTop: 4 }}>
+          Remaining mintable capacity:{' '}
+          <span data-testid="mint-form-remaining-capacity" style={{ fontFamily: 'monospace' }}>
+            unlimited (no cap configured)
           </span>
         </div>
       ) : null}

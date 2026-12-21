@@ -350,6 +350,48 @@ export class bcForgeClient {
   }
 
   /**
+   * Get the configured maximum supply cap of the token.
+   *
+   * Returns `null` when no cap is configured (unbounded supply).
+   *
+   * @returns Maximum supply as bigint, or `null` when unbounded.
+   */
+  async getMaxSupply(): Promise<bigint | null> {
+    const result = await this.queryContract('max_supply', []);
+    if (result === null || result === undefined) return null;
+    return BigInt(scValToNative(result) as string | number | bigint);
+  }
+
+  /**
+   * Set (or raise) the maximum supply cap of the token.
+   *
+   * A write operation guarded by the admin; submit through `source`.
+   *
+   * @param maxSupply - New maximum supply cap as bigint.
+   * @param source - Admin's keypair.
+   */
+  async setMaxSupply(maxSupply: bigint, source?: Keypair): Promise<TransactionResult> {
+    return this.invokeContract(
+      'set_max_supply',
+      [i128ToScVal(maxSupply)],
+      source,
+    );
+  }
+
+  /**
+   * Check whether `address` is frozen from transferring tokens.
+   *
+   * @param address - Stellar public key to check.
+   * @returns `true` when the address is frozen, `false` otherwise.
+   */
+  async isFrozen(address: string): Promise<boolean> {
+    const result = await this.queryContract('is_frozen', [
+      addressToScVal(address),
+    ]);
+    return Boolean(scValToNative(result));
+  }
+
+  /**
    * Get the human-readable token name.
    */
   async getName(): Promise<string> {

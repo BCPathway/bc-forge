@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { StrKey } from "@stellar/stellar-sdk";
-import { useBalance, useEstimateFee, useTransfer } from "../hooks";
+import { useBalance, useEstimateFee, useTransfer, useIsFrozen } from "../hooks";
 import { Alert } from "../components/Alert";
 import {
   TransferReceiptModal,
@@ -149,6 +149,12 @@ export const TransferScreen: React.FC<TransferScreenProps> = ({
   } = useTransfer();
 
   const {
+    data: isFrozen,
+    loading: frozenLoading,
+    error: frozenError,
+  } = useIsFrozen(connectedAddress);
+
+  const {
     estimate,
     reset: resetEstimate,
     data: feeEstimate,
@@ -168,12 +174,13 @@ export const TransferScreen: React.FC<TransferScreenProps> = ({
   );
   const amountError = validateTransferAmount(amountText, balance);
   const amount = parsePositiveInteger(amountText);
-  const pending = submitting || transferLoading;
+  const pending = submitting || transferLoading || frozenLoading;
 
   const isPositiveInteger = amount !== null && amount > 0n;
   const overBalance =
     isPositiveInteger && balance !== null ? amount > balance : false;
   const recipientMissing = feeEstimate?.recipientExists === false;
+  const accountFrozen = isFrozen === true;
 
   const canSubmit =
     Boolean(connectedAddress) &&
@@ -183,7 +190,8 @@ export const TransferScreen: React.FC<TransferScreenProps> = ({
     amountError === null &&
     !recipientMissing &&
     balance !== null &&
-    !pending;
+    !pending &&
+    !accountFrozen;
 
   const trimmedDestination = destination.trim();
   const canEstimate =
@@ -301,6 +309,16 @@ export const TransferScreen: React.FC<TransferScreenProps> = ({
           data-testid="transfer-balance-error"
         >
           {describeTransferError(balanceError)}
+        </Alert>
+      ) : null}
+
+      {connectedAddress && !frozenLoading && isFrozen === true ? (
+        <Alert
+          variant="danger"
+          title="Account frozen"
+          data-testid="transfer-account-frozen"
+        >
+          This account is frozen and cannot initiate transfers.
         </Alert>
       ) : null}
 
