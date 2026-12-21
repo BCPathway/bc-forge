@@ -60,7 +60,7 @@ impl BcForgeRateLimit {
         operation_type: &String,
     ) -> Option<RateLimitConfig> {
         env.storage()
-            .instance()
+            .persistent()
             .get::<_, RateLimitConfig>(&DataKey::AddressRateLimit(
                 address.clone(),
                 operation_type.clone(),
@@ -79,7 +79,7 @@ impl BcForgeRateLimit {
 
     fn get_address_state(env: &Env, address: &Address, operation_type: &String) -> RateLimitState {
         env.storage()
-            .instance()
+            .persistent()
             .get::<_, RateLimitState>(&DataKey::AddressCount(
                 address.clone(),
                 operation_type.clone(),
@@ -90,81 +90,83 @@ impl BcForgeRateLimit {
             })
     }
 
-    fn reset_if_needed(
-        env: &Env,
-        current_time: u64,
-        config: &RateLimitConfig,
-        state: &mut RateLimitState,
-        key: &DataKey,
-    ) {
-        if current_time >= state.last_reset + config.window_seconds {
+    fn reset_window(current_time: u64, config: &RateLimitConfig, state: &mut RateLimitState) {
+        let window_end = state.last_reset.saturating_add(config.window_seconds);
+        if current_time >= window_end {
             state.count = 0;
             state.last_reset = current_time;
-            env.storage().instance().set(key, state);
         }
     }
 
-    fn increment_count(env: &Env, state: &mut RateLimitState, key: &DataKey) {
-        state.count += 1;
-        env.storage().instance().set(key, state);
+    fn save_global_state(env: &Env, operation_type: &String, state: &RateLimitState) {
+        env.storage()
+            .instance()
+            .set(&DataKey::GlobalCount(operation_type.clone()), state);
     }
 
-    /// Check if the operation is allowed based on rate limits
-    /// Returns true if allowed, false if rate limited
+    fn save_address_state(env: &Env, address: &Address, operation_type: &String, state: &RateLimitState) {
+        let key = DataKey::AddressCount(address.clone(), operation_type.clone());
+        env.storage().persistent().set(&key, state);
+        env.storage().persistent().extend_ttl(&key, 100_000, 200_000);
+    }
+
+    fn save_address_config(env: &Env, address: &Address, operation_type: &String, config: &RateLimitConfig) {
+        let key = DataKey::AddressRateLimit(address.clone(), operation_type.clone());
+        env.storage().persistent().set(&key, config);
+        env.storage().persistent().extend_ttl(&key, 100_000, 200_000);
+    }
+
+    /// Check if the operation is allowed based on rate limits.
+    /// Returns true if allowed, false if rate limited.
+    ///
+    /// Authorization: when an address is supplied it must authorize the call,
+    /// preventing unprivileged callers from consuming another address's quota.
     pub fn internal_check_rate_limit(
         env: &Env,
         address: Option<&Address>,
         operation_type: &String,
         _amount: u64,
     ) -> bool {
-        let current_time = Self::get_current_timestamp(env);
-
-        // Check global rate limit first
-        if let Some(global_config) = Self::get_global_config(env, operation_type) {
-            let mut global_state = Self::get_global_state(env, operation_type);
-
-            Self::reset_if_needed(
-                env,
-                current_time,
-                &global_config,
-                &mut global_state,
-                &DataKey::GlobalCount(operation_type.clone()),
-            );
-
-            if global_state.count >= global_config.limit {
-                return false;
-            }
-
-            Self::increment_count(
-                env,
-                &mut global_state,
-                &DataKey::GlobalCount(operation_type.clone()),
-            );
+        if let Some(addr) = address {
+            addr.require_auth();
         }
 
-        // Check per-address rate limit if address is provided
-        if let Some(addr) = address {
-            if let Some(address_config) = Self::get_address_config(env, addr, operation_type) {
-                let mut address_state = Self::get_address_state(env, addr, operation_type);
+        let current_time = Self::get_current_timestamp(env);
 
-                Self::reset_if_needed(
-                    env,
-                    current_time,
-                    &address_config,
-                    &mut address_state,
-                    &DataKey::AddressCount(addr.clone(), operation_type.clone()),
-                );
-
-                if address_state.count >= address_config.limit {
-                    return false;
-                }
-
-                Self::increment_count(
-                    env,
-                    &mut address_state,
-                    &DataKey::AddressCount(addr.clone(), operation_type.clone()),
-                );
+        let global_config = Self::get_global_config(env, operation_type);
+        let mut global_state = global_config
+            .as_ref()
+            .map(|_| Self::get_global_state(env, operation_type));
+        if let (Some(config), Some(state)) = (global_config.as_ref(), global_state.as_mut()) {
+            Self::reset_window(current_time, config, state);
+            if state.count >= config.limit {
+                return false;
             }
+        }
+
+        let address_config =
+            address.and_then(|addr| Self::get_address_config(env, addr, operation_type));
+        let mut address_state = match (address, address_config.as_ref()) {
+            (Some(addr), Some(_)) => Some(Self::get_address_state(env, addr, operation_type)),
+            _ => None,
+        };
+        if let (Some(config), Some(state)) = (address_config.as_ref(), address_state.as_mut()) {
+            Self::reset_window(current_time, config, state);
+            if state.count >= config.limit {
+                return false;
+            }
+        }
+
+        if let (Some(_config), Some(state)) = (global_config.as_ref(), global_state.as_mut()) {
+            state.count = state.count.saturating_add(1);
+            Self::save_global_state(env, operation_type, state);
+        }
+
+        if let (Some(addr), Some(_config), Some(state)) =
+            (address, address_config.as_ref(), address_state.as_mut())
+        {
+            state.count = state.count.saturating_add(1);
+            Self::save_address_state(env, addr, operation_type, state);
         }
 
         true
@@ -198,10 +200,7 @@ impl BcForgeRateLimit {
             limit,
             window_seconds,
         };
-        env.storage().instance().set(
-            &DataKey::AddressRateLimit(address.clone(), operation_type.clone()),
-            &config,
-        );
+        Self::save_address_config(env, address, operation_type, &config);
     }
 }
 

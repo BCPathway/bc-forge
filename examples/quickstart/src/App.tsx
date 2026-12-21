@@ -21,6 +21,24 @@ interface MintData {
   createdAt: string;
 }
 
+function validateEndpointUrl(value: string, opts: { required: boolean; label: string }): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return opts.required ? `${opts.label} is required` : null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return `${opts.label} must be a valid absolute URL`;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return `${opts.label} must use http or https`;
+  }
+  if (url.username || url.password) {
+    return `${opts.label} must not include credentials`;
+  }
+  return null;
+}
+
 // Configuration form component
 function ConfigForm({
   config,
@@ -39,6 +57,8 @@ function ConfigForm({
   onConnect: () => void;
   onDisconnect: () => void;
 }) {
+  const rpcError = validateEndpointUrl(config.rpcUrl, { required: true, label: 'RPC URL' });
+  const indexerError = validateEndpointUrl(config.indexerUrl, { required: false, label: 'Indexer URL' });
   return (
     <div className="card config-section">
       <h2>Configuration</h2>
@@ -61,6 +81,7 @@ function ConfigForm({
           onChange={(e) => onConfigChange({ rpcUrl: e.target.value })}
           placeholder="https://soroban-testnet.stellar.org"
         />
+        {rpcError && <div className="error-message" role="alert" style={{ marginTop: 8 }}>{rpcError}</div>}
       </div>
       
       <div className="config-field">
@@ -81,6 +102,7 @@ function ConfigForm({
           onChange={(e) => onConfigChange({ indexerUrl: e.target.value })}
           placeholder="https://indexer.example.com"
         />
+        {indexerError && <div className="error-message" role="alert" style={{ marginTop: 8 }}>{indexerError}</div>}
       </div>
 
       <div className="config-field">

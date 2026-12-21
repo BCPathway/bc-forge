@@ -104,6 +104,7 @@ pub enum SplitError {
     TooManyRecipients = 8,
     DuplicateRecipient = 9,
     InvalidAmount = 10,
+    InvoiceAlreadyExists = 11,
 }
 
 #[contract]
@@ -247,6 +248,9 @@ impl SplitContract {
                 invoice.status = InvoiceStatus::PartiallyReleased;
             }
             Self::write_invoice(env, &invoice);
+        } else if failed_count == invoice.recipients.len() {
+            invoice.status = InvoiceStatus::Failed;
+            Self::write_invoice(env, &invoice);
         }
 
         Ok(())
@@ -283,6 +287,17 @@ impl SplitContract {
 
         if succeeded {
             Self::remove_failed_payout(env, invoice_id, recipient);
+            let mut invoice = Self::read_invoice(env, invoice_id)?;
+            invoice.released_amount = invoice
+                .released_amount
+                .checked_add(failed_payout.amount)
+                .ok_or(SplitError::InvalidRecipient)?;
+            if invoice.released_amount == invoice.total_amount {
+                invoice.status = InvoiceStatus::FullyReleased;
+            } else {
+                invoice.status = InvoiceStatus::PartiallyReleased;
+            }
+            Self::write_invoice(env, &invoice);
             events::emit_payout_succeeded(env, invoice_id, recipient, failed_payout.amount);
             Ok(())
         } else {
@@ -311,6 +326,10 @@ impl SplitContract {
         token_address: Address,
     ) -> Result<(), SplitError> {
         admin::require_super_admin(&env, &admin_address);
+
+        if Self::ensure_invoice_exists(&env, invoice_id).is_ok() {
+            return Err(SplitError::InvoiceAlreadyExists);
+        }
 
         if total_amount <= 0 {
             return Err(SplitError::InvalidRecipient);
@@ -354,10 +373,13 @@ impl SplitContract {
             created_at: env.ledger().sequence(),
         };
 
+        let already_initialized = env.storage().instance().has(&DataKey::Token);
         env.storage()
             .instance()
             .set(&DataKey::Token, &token_address);
-        admin::set_admin(&env, &admin_address);
+        if !already_initialized {
+            admin::set_admin(&env, &admin_address);
+        }
         Self::write_invoice(&env, &invoice);
 
         // Track the upper bound of the id space so `list_invoices` can walk
@@ -528,6 +550,12 @@ impl SplitContract {
 
         if amount <= 0 {
             return Err(SplitError::InvalidAmount);
+        }
+
+        if let Some(configured_token) = env.storage().instance().get::<_, Address>(&DataKey::Token) {
+            if configured_token == token {
+                return Err(SplitError::InvalidRecipient);
+            }
         }
 
         let client = TokenClient::new(&env, &token);

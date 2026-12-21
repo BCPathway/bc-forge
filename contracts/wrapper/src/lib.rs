@@ -356,9 +356,9 @@ impl WrapperContract {
     }
 
     fn write_balance(env: &Env, id: &Address, balance: i128) {
-        env.storage()
-            .persistent()
-            .set(&DataKey::Balance(id.clone()), &balance);
+        let key = DataKey::Balance(id.clone());
+        env.storage().persistent().set(&key, &balance);
+        bc_forge_ttl::extend_storage_ttl_for_key(env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
     }
 
     fn read_unlock_time(env: &Env, user: &Address) -> Option<u64> {
@@ -368,9 +368,9 @@ impl WrapperContract {
     }
 
     fn write_unlock_time(env: &Env, user: &Address, unlock_timestamp: u64) {
-        env.storage()
-            .persistent()
-            .set(&DataKey::UnlockTime(user.clone()), &unlock_timestamp);
+        let key = DataKey::UnlockTime(user.clone());
+        env.storage().persistent().set(&key, &unlock_timestamp);
+        bc_forge_ttl::extend_storage_ttl_for_key(env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
     }
 
     fn remove_unlock_time(env: &Env, user: &Address) {
@@ -441,12 +441,12 @@ impl WrapperContract {
     }
 
     fn write_allowance(env: &Env, from: &Address, spender: &Address, amount: i128, exp: u32) {
-        env.storage()
-            .persistent()
-            .set(&DataKey::Allowance(from.clone(), spender.clone()), &amount);
-        env.storage()
-            .persistent()
-            .set(&DataKey::AllowanceExp(from.clone(), spender.clone()), &exp);
+        let key = DataKey::Allowance(from.clone(), spender.clone());
+        env.storage().persistent().set(&key, &amount);
+        bc_forge_ttl::extend_storage_ttl_for_key(env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
+        let exp_key = DataKey::AllowanceExp(from.clone(), spender.clone());
+        env.storage().persistent().set(&exp_key, &exp);
+        bc_forge_ttl::extend_storage_ttl_for_key(env, &exp_key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
     }
 
     fn move_balance(
@@ -562,9 +562,9 @@ impl WrapperContract {
     }
 
     fn write_queued_withdrawal(env: &Env, user: &Address, queued: &QueuedWithdrawal) {
-        env.storage()
-            .persistent()
-            .set(&DataKey::QueuedWithdrawal(user.clone()), queued);
+        let key = DataKey::QueuedWithdrawal(user.clone());
+        env.storage().persistent().set(&key, queued);
+        bc_forge_ttl::extend_storage_ttl_for_key(env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
     }
 
     fn remove_queued_withdrawal(env: &Env, user: &Address) {
@@ -580,9 +580,9 @@ impl WrapperContract {
     }
 
     fn write_user_emergency_state(env: &Env, user: &Address, state: &UserEmergencyState) {
-        env.storage()
-            .persistent()
-            .set(&DataKey::UserEmergencyState(user.clone()), state);
+        let key = DataKey::UserEmergencyState(user.clone());
+        env.storage().persistent().set(&key, state);
+        bc_forge_ttl::extend_storage_ttl_for_key(env, &key, bc_forge_ttl::BALANCE_LIFETIME_THRESHOLD, bc_forge_ttl::BALANCE_BUMP_AMOUNT);
     }
 
     fn check_and_update_emergency_cap(
