@@ -39,6 +39,42 @@ function validateEndpointUrl(value: string, opts: { required: boolean; label: st
   return null;
 }
 
+type PublicSettings = Pick<AppConfig, 'contractId' | 'rpcUrl' | 'networkPassphrase' | 'indexerUrl'>;
+
+function validateEndpointUrl(value: string, opts: { required: boolean; label: string }): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return opts.required ? `${opts.label} is required` : null;
+  let url: URL;
+  try { url = new URL(trimmed); } catch { return `${opts.label} must be a valid absolute URL`; }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return `${opts.label} must use http or https`;
+  if (url.username || url.password) return `${opts.label} must not include credentials`;
+  return null;
+}
+
+function parseImportedSettings(text: string): { settings?: PublicSettings; error?: string } {
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { return { error: 'Invalid JSON file' }; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { error: 'Settings file must be a JSON object' };
+  const obj = parsed as Record<string, unknown>;
+  const allowed = ['version', 'contractId', 'rpcUrl', 'networkPassphrase', 'indexerUrl'];
+  for (const key of Object.keys(obj)) {
+    if (!allowed.includes(key)) return { error: `Unsupported field: ${key}` };
+  }
+  if (obj.version !== 1) return { error: 'Unsupported settings version' };
+  const candidate = {
+    contractId: typeof obj.contractId === 'string' ? obj.contractId : '',
+    rpcUrl: typeof obj.rpcUrl === 'string' ? obj.rpcUrl : '',
+    networkPassphrase: typeof obj.networkPassphrase === 'string' ? obj.networkPassphrase : '',
+    indexerUrl: typeof obj.indexerUrl === 'string' ? obj.indexerUrl : '',
+  };
+  const rpcErr = validateEndpointUrl(candidate.rpcUrl, { required: true, label: 'RPC URL' });
+  if (rpcErr) return { error: rpcErr };
+  const idxErr = validateEndpointUrl(candidate.indexerUrl, { required: false, label: 'Indexer URL' });
+  if (idxErr) return { error: idxErr };
+  if (candidate.contractId && !StrKey.isValidContract(candidate.contractId)) return { error: 'Contract ID is invalid' };
+  return { settings: candidate };
+}
+
 // Configuration form component
 function ConfigForm({
   config,
@@ -59,6 +95,7 @@ function ConfigForm({
 }) {
   const rpcError = validateEndpointUrl(config.rpcUrl, { required: true, label: 'RPC URL' });
   const indexerError = validateEndpointUrl(config.indexerUrl, { required: false, label: 'Indexer URL' });
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   return (
     <div className="card config-section">
       <h2>Configuration</h2>
@@ -115,11 +152,11 @@ function ConfigForm({
         />
       </div>
 
-      <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end' }}>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
         <button
           className="btn btn-primary"
           onClick={onConnect}
-          disabled={walletPending || isConnected || !StrKey.isValidContract(config.contractId) || !config.rpcUrl}
+          disabled={isConnected || !StrKey.isValidContract(config.contractId) || !!validateEndpointUrl(config.rpcUrl, { required: true, label: 'RPC URL' })}
         >
           {isConnected ? 'Connected' : 'Connect Wallet'}
         </button>
@@ -129,12 +166,50 @@ function ConfigForm({
             Disconnect
           </button>
         )}
+        <button
+          className="btn btn-secondary"
+          onClick={() => {
+            const payload: PublicSettings & { version: 1 } = {
+              version: 1,
+              contractId: config.contractId,
+              rpcUrl: config.rpcUrl,
+              networkPassphrase: config.networkPassphrase,
+              indexerUrl: config.indexerUrl,
+            };
+            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'bc-forge-quickstart-settings.json';
+            a.click();
+            URL.revokeObjectURL(url);
+          }}
+        >
+          Export Settings
+        </button>
+        <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
+          Import Settings
+          <input
+            type="file"
+            accept="application/json"
+            style={{ display: 'none' }}
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file) return;
+              const text = await file.text();
+              const result = parseImportedSettings(text);
+              if (result.error || !result.settings) {
+                setSettingsError(result.error ?? 'Invalid settings file');
+                return;
+              }
+              setSettingsError(null);
+              onConfigChange(result.settings);
+            }}
+          />
+        </label>
       </div>
-      {walletError && (
-        <div className="error-message" role="alert">
-          {walletError}
-        </div>
-      )}
+      {settingsError && <div className="error-message" role="alert" style={{ marginTop: 8 }}>{settingsError}</div>}
     </div>
   );
 }
@@ -445,23 +520,27 @@ function AppContent({
   const [walletAddress, setWalletAddress] = useState<string | undefined>();
   const [walletAdapter, setWalletAdapter] = useState<WalletAdapter | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
-  const [walletPending, setWalletPending] = useState(false);
 
   const connectWallet = useCallback(async () => {
     setWalletError(null);
-    setWalletPending(true);
+    if (!walletAdapter) {
+      const adapter = new FreighterAdapter();
+      setWalletAdapter(adapter);
+      client.setWalletAdapter(adapter);
+    }
+
     try {
       const adapter = walletAdapter ?? new FreighterAdapter();
       client.setWalletAdapter(adapter);
       setWalletAdapter(adapter);
       const address = await client.connectWallet();
-      if (!address) throw new Error('Wallet did not return an address');
-      setWalletAddress(address);
+      if (address) {
+        setWalletAddress(address);
+        setWalletError(null);
+      }
     } catch (err) {
       console.error('Failed to connect wallet:', err);
-      setWalletError('Failed to connect wallet: ' + (err instanceof Error ? err.message : String(err)));
-    } finally {
-      setWalletPending(false);
+      setWalletError(err instanceof Error ? err.message : String(err));
     }
   }, [client, walletAdapter]);
 
@@ -471,11 +550,10 @@ function AppContent({
     try {
       await client.disconnectWallet();
       setWalletAddress(undefined);
+      setWalletError(null);
     } catch (err) {
       console.error('Failed to disconnect wallet:', err);
-      setWalletError('Failed to disconnect wallet: ' + (err instanceof Error ? err.message : String(err)));
-    } finally {
-      setWalletPending(false);
+      setWalletError(err instanceof Error ? err.message : String(err));
     }
   }, [client]);
 
@@ -490,6 +568,11 @@ function AppContent({
         onConnect={connectWallet}
         onDisconnect={disconnectWallet}
       />
+      {walletError && (
+        <div className="card" role="status" aria-live="polite">
+          <div className="error-message">Wallet connection failed: {walletError}</div>
+        </div>
+      )}
 
       <WalletStatus address={walletAddress} isConnected={!!walletAddress} />
 
