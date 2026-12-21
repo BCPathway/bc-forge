@@ -280,6 +280,10 @@ jobs:
           python3 scripts/check_event_parity.py
           python3 -m unittest scripts/test_check_event_parity.py
 
+      - name: Verify Event & Indexing Reference is up to date
+        working-directory: .
+        run: python3 scripts/generate_event_reference.py --check
+
       - name: Run tests
         run: npm test
 
@@ -308,6 +312,10 @@ jobs:
         run: npm ci
         working-directory: .
 
+      - name: Build SDK dependency
+        run: npm run build --workspace @bc-forge/sdk
+        working-directory: .
+
       - name: Build
         run: npm run build
 
@@ -317,6 +325,10 @@ jobs:
       - name: Map sample release tags to one publisher
         working-directory: .
         run: node --test scripts/validate-tag.test.mjs
+
+      - name: Verify CLI Reference is up to date
+        working-directory: .
+        run: node scripts/generate_cli_reference.mjs --check
 
   # ─── React Package CI (#896) ────────────────────────────────────────────
   # @bc-forge/react wraps @bc-forge/sdk, so the workspace SDK is built first

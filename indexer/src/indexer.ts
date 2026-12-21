@@ -625,6 +625,39 @@ export async function processEvent(
         });
         break;
       }
+      case "acc_frz": {
+        const decoded = scValToNative(data as any);
+        // (caller, account, version)
+        const address = scValString(decoded[1]);
+        const delegate = (database as any).frozenAccount;
+        const row = await delegate.upsert({
+          where: { address },
+          update: { ledger: event.ledger, freezeTxHash: event.txHash },
+          create: {
+            address,
+            ledger: event.ledger,
+            freezeTxHash: event.txHash,
+          },
+        });
+        publishIndexerEvent({
+          type: "frozenAccount",
+          data: row as unknown as Record<string, unknown>,
+        });
+        break;
+      }
+      case "acc_unfrz": {
+        const decoded = scValToNative(data as any);
+        // (caller, account, version)
+        const address = scValString(decoded[1]);
+        await (database as any).frozenAccount.deleteMany({
+          where: { address },
+        });
+        publishIndexerEvent({
+          type: "frozenAccount",
+          data: { address, frozen: false },
+        });
+        break;
+      }
     }
   } catch (err: any) {
     // Unique constraint violation might happen if we re-index a ledger

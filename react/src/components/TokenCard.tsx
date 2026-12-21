@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react';
 
 import { useOptionalBcForgeClient } from '../context';
-import { useWallet } from '../hooks';
+import { useMetadataLockStatus, useWallet } from '../hooks';
 import { formatTokenAmount, truncateMiddle } from '../utils';
 import { Badge } from './Badge';
 
@@ -65,6 +65,7 @@ export const TokenCard: React.FC<TokenCardProps> = ({
 }) => {
   const client = useOptionalBcForgeClient();
   const { connected, publicKey } = useWallet();
+  const { state: metadataLockState } = useMetadataLockStatus({ client });
 
   const holder = address ?? (connected ? (publicKey ?? undefined) : undefined);
 
@@ -164,11 +165,35 @@ export const TokenCard: React.FC<TokenCardProps> = ({
             </code>
           ) : null}
         </div>
-        {resolvedSymbol ? (
-          <Badge variant="primary" data-testid="token-card-symbol">
-            {resolvedSymbol}
-          </Badge>
-        ) : null}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {metadataLockState === 'locked' || metadataLockState === 'unlocked' ? (
+            <Badge
+              variant={metadataLockState === 'locked' ? 'warning' : 'default'}
+              data-testid="token-card-metadata-lock"
+              aria-label={
+                metadataLockState === 'locked'
+                  ? 'Token metadata is locked and cannot be changed'
+                  : 'Token metadata is unlocked and can still be changed'
+              }
+            >
+              {metadataLockState === 'locked' ? 'Metadata locked' : 'Metadata unlocked'}
+            </Badge>
+          ) : metadataLockState === 'loading' ? (
+            <span
+              data-testid="token-card-metadata-lock"
+              role="status"
+              aria-label="Checking whether token metadata is locked"
+              style={{ fontSize: 11, color: '#6b7280' }}
+            >
+              Checking lock…
+            </span>
+          ) : null}
+          {resolvedSymbol ? (
+            <Badge variant="primary" data-testid="token-card-symbol">
+              {resolvedSymbol}
+            </Badge>
+          ) : null}
+        </div>
       </div>
 
       <div>
