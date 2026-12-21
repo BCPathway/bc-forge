@@ -17,6 +17,7 @@ import {
   nativeToScVal,
 } from '@stellar/stellar-sdk';
 import type { WalletAdapter } from './walletAdapter';
+import { isMissingPayout } from './payoutDiagnostic';
 
 import {
   buildInvokeTransaction,
@@ -280,7 +281,9 @@ export class SplitClient {
       ]);
       return toFailedPayout(scValToNative(result) as RawFailedPayout);
     } catch (error) {
-      if (error instanceof SimulationError && /FailedPayoutNotFound|#5/.test(error.message)) {
+      // #1626: match only the exact SplitError::FailedPayoutNotFound diagnostic.
+      // A loose `#5` regex also matched unrelated codes such as #50.
+      if (error instanceof SimulationError && isMissingPayout(error.message)) {
         return null;
       }
       throw error;
