@@ -163,3 +163,13 @@ model VaultClaim {
   txHash    String   @unique
   createdAt DateTime @default(now())
 }
+
+model Upgrade {
+  id           String   @id @default(uuid())
+  contract     String
+  ledger       Int
+  txHash       String   @unique
+  actor        String
+  status       String
+  createdAt    DateTime @default(now())
+}
