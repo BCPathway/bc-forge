@@ -19,6 +19,8 @@ import { createPauseCommand } from "./commands/pause.js";
 import { createMultisigCommand } from "./commands/multisig.js";
 import { createInitCommand } from "./commands/init.js";
 import { createDeploymentsCommand } from "./commands/deployments.js";
+import { createTransferCommand } from "./commands/transfer.js";
+import { createMaxSupplyCommand } from "./commands/max-supply.js";
 import { createCompletionsCommand } from "./commands/completions.js";
 import { addNetworkOptions, attachNetworkResolution } from "./network.js";
 
@@ -68,6 +70,8 @@ export function buildProgram(): Command {
     .addCommand(createOrchestrateCommand())
     .addCommand(createExportDeploymentsCommand())
     .addCommand(createBatchMintCommand())
+    .addCommand(createTransferCommand())
+    .addCommand(createMaxSupplyCommand())
     .addCommand(createAccountCommand())
     .addCommand(createPauseCommand("pause"))
     .addCommand(createPauseCommand("unpause"))

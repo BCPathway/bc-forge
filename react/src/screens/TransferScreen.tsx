@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { StrKey } from "@stellar/stellar-sdk";
-import { useBalance, useEstimateFee, useTransfer } from "../hooks";
+import { useBalance, useEstimateFee, useIsFrozen, useTransfer } from "../hooks";
 import { Alert } from "../components/Alert";
 import {
   TransferReceiptModal,
@@ -147,6 +147,8 @@ export const TransferScreen: React.FC<TransferScreenProps> = ({
     loading: transferLoading,
     error: transferError,
   } = useTransfer();
+  const { data: isFrozen } = useIsFrozen(connectedAddress);
+  const frozen = isFrozen === true;
 
   const {
     estimate,
@@ -177,6 +179,7 @@ export const TransferScreen: React.FC<TransferScreenProps> = ({
 
   const canSubmit =
     Boolean(connectedAddress) &&
+    !frozen &&
     destination.trim().length > 0 &&
     destinationError === null &&
     amount !== null &&
@@ -219,6 +222,7 @@ export const TransferScreen: React.FC<TransferScreenProps> = ({
     if (
       submittingRef.current ||
       !connectedAddress ||
+      frozen ||
       !canSubmit ||
       amount === null
     )
@@ -301,6 +305,17 @@ export const TransferScreen: React.FC<TransferScreenProps> = ({
           data-testid="transfer-balance-error"
         >
           {describeTransferError(balanceError)}
+        </Alert>
+      ) : null}
+
+      {frozen ? (
+        <Alert
+          variant="danger"
+          title="Account frozen"
+          data-testid="transfer-frozen-notice"
+        >
+          This account is frozen and cannot send tokens. Contact the token
+          administrator to resolve it.
         </Alert>
       ) : null}
 
