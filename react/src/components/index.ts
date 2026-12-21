@@ -189,3 +189,11 @@ export {
   NETWORK_SELECTOR_MISMATCH_MESSAGE,
 } from "./NetworkSelector";
 export type { NetworkSelectorProps } from "./NetworkSelector";
+
+export { TransactionHistory, useSessionTransactions } from "./TransactionHistory";
+export type {
+  TransactionHistoryProps,
+  TransactionRecord,
+  TransactionOperation,
+  TransactionRecordStatus,
+} from "./TransactionHistory";
