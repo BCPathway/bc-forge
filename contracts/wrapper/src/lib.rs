@@ -149,21 +149,30 @@ pub enum DataKey {
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
 
+/// Errors returned by the wrapper contract.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[contracterror]
 #[repr(u32)]
 pub enum WrapperError {
+    /// The contract has already been initialized.
     AlreadyInitialized = 1,
+    /// The contract has not been initialized.
     NotInitialized = 2,
+    /// The amount is invalid or cannot be represented after conversion.
     InvalidAmount = 3,
+    /// Insufficient balance to perform the operation.
     InsufficientBalance = 4,
+    /// Insufficient allowance to perform the operation.
     InsufficientAllowance = 5,
+    /// The contract is currently paused.
     ContractPaused = 6,
     /// Reentrant call detected.
     Reentrant = 7,
     /// Cross-contract call to the underlying token failed.
     UnderlyingCallFailed = 8,
+    /// The contract is already paused.
     AlreadyPaused = 9,
+    /// The contract is not paused and cannot be unpaused.
     NotPaused = 10,
     /// The user's deposit is still time-locked; withdrawals revert until the
     /// unlock timestamp is reached.
