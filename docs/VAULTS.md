@@ -345,3 +345,9 @@ When interacting with vault methods, the contract may return the following error
 | `11` | `TokensLocked` | Deposit is time-locked until unlock timestamp. | Check `get_unlock_time(user)` and prompt user to wait. |
 | `12` | `ZeroShares` | `calculate_share_price` called with no outstanding shares. | Handle empty vault state gracefully in frontend UI. |
 
+
+
+## Example app
+
+See [examples/yield-vaults](../examples/yield-vaults/README.md) for a minimal Vite + React reference using VaultClient/WrapperClient and APY helpers.
+
