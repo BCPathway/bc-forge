@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
-import { loadConfigFile, BcForgeConfig } from "./config-parser.js";
+import {
+  getActiveProfile,
+  loadConfigFile,
+  BcForgeConfig,
+} from "./config-parser.js";
 import logger from "./logger.js";
 import { resolveNetworkConfig, type NetworkOverrides } from "../network.js";
 
@@ -87,17 +91,19 @@ export function getFileConfig(): BcForgeConfig | undefined {
 export function getClientConfig(overrides: NetworkOverrides = {}) {
   const fileCfg = getFileConfig();
   const hasExplicitNetwork = Boolean(overrides.network?.trim());
+  // An explicitly selected profile outranks ambient environment variables.
+  const env: NodeJS.ProcessEnv = getActiveProfile() ? {} : process.env;
   const rpcFromEnvFile =
-    process.env.RPC_URL || fileCfg?.rpcUrl || storedConfig.rpcUrl;
+    env.RPC_URL || fileCfg?.rpcUrl || storedConfig.rpcUrl;
   const passphraseFromEnvFile =
-    process.env.NETWORK_PASSPHRASE ||
+    env.NETWORK_PASSPHRASE ||
     fileCfg?.networkPassphrase ||
     storedConfig.networkPassphrase;
 
   const inputs: NetworkOverrides = {
     network:
       overrides.network ||
-      process.env.NETWORK ||
+      env.NETWORK ||
       fileCfg?.network ||
       storedConfig.network ||
       "testnet",
@@ -113,7 +119,7 @@ export function getClientConfig(overrides: NetworkOverrides = {}) {
     network: resolved.name,
     rpcUrl: resolved.rpcUrl,
     networkPassphrase: resolved.networkPassphrase,
-    contractId: (process.env.CONTRACT_ID ||
+    contractId: (env.CONTRACT_ID ||
       fileCfg?.contracts?.token?.contractId ||
       storedConfig.contractId ||
       "") as string,

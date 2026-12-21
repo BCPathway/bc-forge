@@ -61,6 +61,11 @@
       },
       "description": "Named address book mapping an account name to a Stellar public key. Checksums are verified when the config is saved."
     },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": { "type": "object" },
+      "description": "Named overrides selected with --profile, such as dev, staging or prod"
+    },
     "contracts": {
       "type": "object",
       "additionalProperties": {
