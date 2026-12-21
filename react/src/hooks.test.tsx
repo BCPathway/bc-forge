@@ -40,6 +40,8 @@ const mockClient = {
   getSplitInvoice: jest.fn(),
   getVestingInfo: jest.fn(),
   getTotalSupply: jest.fn(),
+  getMaxSupply: jest.fn(),
+  isFrozen: jest.fn(),
 };
 const mockVaultClient = {
   deposit: jest.fn(),
@@ -94,6 +96,8 @@ import {
   useFlashLoanGuardStatus,
   useSplitRecipientShares,
   useHasRole,
+  useIsFrozen,
+  useMaxSupply,
   useLatestLedger,
   useProposalVote,
   useRbacRoles,
@@ -588,6 +592,77 @@ describe("React client hooks", () => {
       await waitFor(() =>
         expect(failed.result.current.error?.message).toBe("rpc down"),
       );
+    });
+  });
+
+  describe("useIsFrozen (#1666)", () => {
+    const ADDRESS_A = "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFTGWEBUSAVCBCY42YOXT";
+    const ADDRESS_B = "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U";
+
+    it("reports frozen and unfrozen states", async () => {
+      mockClient.isFrozen.mockResolvedValueOnce(true);
+      const { result } = renderHook(() => useIsFrozen(ADDRESS_A));
+
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.data).toBe(true);
+      expect(result.current.error).toBeNull();
+
+      mockClient.isFrozen.mockResolvedValueOnce(false);
+      await act(async () => {
+        await result.current.refetch();
+      });
+      expect(result.current.data).toBe(false);
+    });
+
+    it("surfaces query errors without reporting a frozen state", async () => {
+      mockClient.isFrozen.mockRejectedValueOnce(new Error("rpc down"));
+      const { result } = renderHook(() => useIsFrozen(ADDRESS_A));
+
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.data).toBeNull();
+      expect(result.current.error?.message).toBe("rpc down");
+    });
+
+    it("discards stale results when the account switches", async () => {
+      let resolveFirst: (value: boolean) => void = () => {};
+      mockClient.isFrozen.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolveFirst = resolve;
+          }),
+      );
+      mockClient.isFrozen.mockResolvedValueOnce(false);
+
+      const { result, rerender } = renderHook(
+        ({ account }: { account: string }) => useIsFrozen(account),
+        { initialProps: { account: ADDRESS_A } },
+      );
+
+      rerender({ account: ADDRESS_B });
+      await waitFor(() => expect(result.current.data).toBe(false));
+
+      // The slow response for account A arrives after B has settled.
+      await act(async () => {
+        resolveFirst(true);
+        await Promise.resolve();
+      });
+
+      expect(result.current.data).toBe(false);
+    });
+  });
+
+  describe("useMaxSupply (#1667)", () => {
+    it("exposes an unbounded cap as null and a failure as an error", async () => {
+      mockClient.getMaxSupply.mockResolvedValueOnce(null);
+      const first = renderHook(() => useMaxSupply());
+      await waitFor(() => expect(first.result.current.loading).toBe(false));
+      expect(first.result.current.data).toBeNull();
+      expect(first.result.current.error).toBeNull();
+
+      mockClient.getMaxSupply.mockRejectedValueOnce(new Error("no rpc"));
+      const failed = renderHook(() => useMaxSupply());
+      await waitFor(() => expect(failed.result.current.loading).toBe(false));
+      expect(failed.result.current.error?.message).toBe("no rpc");
     });
   });
 

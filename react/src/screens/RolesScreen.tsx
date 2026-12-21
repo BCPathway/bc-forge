@@ -16,6 +16,7 @@ import { ProposalVotingPanel } from "../components/ProposalVotingPanel";
 import type { ProposalSummary } from "../components/ProposalVotingPanel";
 import { exportRbacReport } from "../utils";
 import type { RbacReportFormat } from "../utils";
+import { useAxios } from "../hooks/useAxios";
 
 export interface RolesScreenProps {
   /** Optional container style */
@@ -771,6 +772,15 @@ export const RolesScreen: React.FC<RolesScreenProps> = ({
           }
           emptyMessage="No pending proposals."
         />
+
+      {/* Upgrade history panel */}
+      </section>
+      <section
+        aria-label="Upgrade history"
+        style={{ marginTop: 24, paddingTop: 16, borderTop: "1px solid #e5e7eb" }}
+      >
+        <h3 className="text-sm font-medium text-neutral-700 mb-2">Upgrade History</h3>
+        <UpgradeHistoryPanel contract={contract} publicKey={publicKey} />
       </section>
 
       {canManagePause ? (

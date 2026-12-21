@@ -19,10 +19,19 @@ import { createPauseCommand } from "./commands/pause.js";
 import { createMultisigCommand } from "./commands/multisig.js";
 import { createInitCommand } from "./commands/init.js";
 import { createDeploymentsCommand } from "./commands/deployments.js";
+import { createMetadataCommand } from "./commands/metadata.js";
+import { createAllowanceCommand } from "./commands/allowance.js";
 import { createCompletionsCommand } from "./commands/completions.js";
 import { createWizardCommand } from "./commands/wizard.js";
 import { createSnapshotCommand } from "./commands/snapshot.js";
 import { createFundCommand } from "./commands/fund.js";
+import { createDiffCommand } from "./commands/diff.js";
+import { createGenerateMockCommand } from "./commands/generate-mock.js";
+import { createEstimateGasCommand } from "./commands/estimate-gas.js"
+import { createTtlCommand } from "./commands/ttl.js";
+import { createSignCommand } from "./commands/sign.js";
+import { createEventsCommand } from "./commands/events.js";
+
 import { addNetworkOptions, attachNetworkResolution } from "./network.js";
 
 const VERSION = "0.1.0";
@@ -54,6 +63,10 @@ export function buildProgram(): Command {
     });
 
   addNetworkOptions(program, { withDefault: true });
+  program.option(
+    "--profile <name>",
+    "Apply profiles.<name> from .bc-forge.json (or set BC_FORGE_PROFILE)",
+  );
   attachNetworkResolution(program);
 
   program
@@ -78,7 +91,17 @@ export function buildProgram(): Command {
     .addCommand(createCompletionsCommand())
     .addCommand(createWizardCommand())
     .addCommand(createSnapshotCommand())
-    .addCommand(createFundCommand());
+    .addCommand(createFundCommand())
+    .addCommand(createDiffCommand())
+    .addCommand(createGenerateMockCommand())
+    .addCommand(createEstimateGasCommand())
+    .addCommand(createTtlCommand())
+    .addCommand(createSignCommand())
+    .addCommand(createEventsCommand())
+    .addCommand(createMetadataCommand())
+    .addCommand(createAllowanceCommand())
+    .addCommand(createCompletionsCommand());
+
 
   return program;
 }

@@ -1550,3 +1550,261 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+
+  /api/v1/vault-deposits:
+    get:
+      operationId: listVaultDeposits
+      tags:
+        - indexer
+      summary: List vault deposit logs
+      description: |
+        Returns a cursor-paginated list of vault deposit events.
+
+        Optional filters:
+        - `address` — match the `caller` field exactly.
+        - `from_ledger` — include only deposits at or after the given ledger sequence.
+      parameters:
+        - $ref: "#/components/parameters/address"
+        - $ref: "#/components/parameters/from_ledger"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Paginated list of vault deposit events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VaultDepositPage"
+        "400":
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or incorrect bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/wrapper-updates:
+    get:
+      operationId: listWrapperUpdates
+      tags:
+        - indexer
+      summary: List wrapper update logs
+      description: |
+        Returns a cursor-paginated list of wrapper wrap and unwrap events.
+
+        Optional filters:
+        - `address` — match the `caller` field exactly.
+        - `from_ledger` — include only updates at or after the given ledger sequence.
+      parameters:
+        - $ref: "#/components/parameters/address"
+        - $ref: "#/components/parameters/from_ledger"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Paginated list of wrapper update events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WrapperUpdatePage"
+        "400":
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or incorrect bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/vesting-claims:
+    get:
+      operationId: listVestingClaims
+      tags:
+        - indexer
+      summary: List vesting claim logs
+      description: |
+        Returns a cursor-paginated list of vesting claim events.
+
+        Optional filters:
+        - `address` — match the `beneficiary` field exactly.
+        - `from_ledger` — include only claims at or after the given ledger sequence.
+      parameters:
+        - $ref: "#/components/parameters/address"
+        - $ref: "#/components/parameters/from_ledger"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Paginated list of vesting claim events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VestingClaimPage"
+        "400":
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or incorrect bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/vault-withdrawals:
+    get:
+      operationId: listVaultWithdrawals
+      tags:
+        - indexer
+      summary: List vault withdrawal logs
+      description: |
+        Returns a cursor-paginated list of vault withdrawal events.
+
+        Optional filters:
+        - `address` — match the `caller` field exactly.
+        - `from_ledger` — include only withdrawals at or after the given ledger sequence.
+      parameters:
+        - $ref: "#/components/parameters/address"
+        - $ref: "#/components/parameters/from_ledger"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Paginated list of vault withdrawal events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VaultWithdrawalPage"
+        "400":
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or incorrect bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/vault-claims:
+    get:
+      operationId: listVaultClaims
+      tags:
+        - indexer
+      summary: List vault claim logs
+      description: |
+        Returns a cursor-paginated list of vault claim events.
+
+        Optional filters:
+        - `address` — match the `caller` field exactly.
+        - `from_ledger` — include only claims at or after the given ledger sequence.
+      parameters:
+        - $ref: "#/components/parameters/address"
+        - $ref: "#/components/parameters/from_ledger"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Paginated list of vault claim events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VaultClaimPage"
+        "400":
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or incorrect bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/split-failures:
+    get:
+      operationId: listSplitFailures
+      tags:
+        - indexer
+      summary: List split failure logs
+      description: |
+        Returns a cursor-paginated list of split failure events.
+
+        Optional filters:
+        - `address` — match the `recipient` field exactly.
+        - `from_ledger` — include only failures at or after the given ledger sequence.
+      parameters:
+        - $ref: "#/components/parameters/address"
+        - $ref: "#/components/parameters/from_ledger"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Paginated list of split failure events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SplitFailurePage"
+        "400":
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or incorrect bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"

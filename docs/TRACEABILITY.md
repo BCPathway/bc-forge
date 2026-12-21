@@ -148,3 +148,54 @@ functions as entry points for the unit tests.
 
 Closing a gap means adding the implementing function **and** the named test,
 then updating the corresponding row here.
+
+
+## 5. Additional contract entry-point traceability
+
+The sections below extend traceability beyond token/admin to other deployed contracts.
+
+### 5.1 Vesting (`contracts/vesting/src/lib.rs`)
+
+| Entry point | Implementation | Test | Status |
+| --- | --- | --- | --- |
+| `initialize` / admin setup | `VestingContract::initialize` (`contracts/vesting/src/lib.rs`) | See `contracts/vesting/src/test.rs` | **Review** |
+| `create_vesting` | `VestingContract::create_vesting` | See `contracts/vesting/src/test.rs` | **Review** |
+| `set_milestones` | `VestingContract::set_milestones` | See `contracts/vesting/src/test.rs` | **Review** |
+| `cancel_milestone` | `VestingContract::cancel_milestone` | See `contracts/vesting/src/test.rs` (gap noted by security issue #1559) | **Gap** |
+| `claim` / release flows | `VestingContract::claim` / related release functions | See `contracts/vesting/src/test.rs` | **Review** |
+
+### 5.2 Split (`contracts/split/src/lib.rs`)
+
+| Entry point | Implementation | Test | Status |
+| --- | --- | --- | --- |
+| `create_invoice` | `SplitContract::create_invoice` | `contracts/split/src/tests.rs`, `contracts/split/src/test.rs` | **Review** |
+| `release_payment` / batch release | `SplitContract::release_payment`, `release_payment_batch` | split tests | **Review** |
+| `retry_failed_payout` | `SplitContract::retry_failed_payout` | split tests | **Review** |
+| `rescue_tokens` | `SplitContract::rescue_tokens` | split tests (escrow-token guard tracked by #1562) | **Gap** |
+| `distribute_mint` | `SplitContract::distribute_mint` | split tests | **Review** |
+
+### 5.3 Wrapper (`contracts/wrapper/src/lib.rs`)
+
+| Entry point | Implementation | Test | Status |
+| --- | --- | --- | --- |
+| `initialize` | `WrapperContract::initialize` | `contracts/wrapper/src/test.rs` | **Review** |
+| `wrap` / `unwrap` | `WrapperContract::wrap`, `unwrap` | wrapper tests (pricing/lock guard tracked by #1560) | **Gap** |
+| `deposit` / `withdraw` / queue/claim flows | `WrapperContract::deposit`, `withdraw`, `queue_withdrawal`, `claim_withdrawal` | wrapper tests | **Review** |
+| `transfer` / `transfer_from` | Token interface impl in `contracts/wrapper/src/lib.rs` | wrapper tests (unlock enforcement tracked by #1560) | **Gap** |
+| Admin/reward/distribution controls | `distribute_rewards`, pause/emergency/admin functions | wrapper tests | **Review** |
+
+### 5.4 Flash loan guard (`contracts/flash_loan_guard/src/lib.rs`)
+
+| Entry point | Implementation | Test | Status |
+| --- | --- | --- | --- |
+| `deposit` | `FlashLoanGuardContract::deposit` | `contracts/flash_loan_guard/src/test.rs` / `tests.rs` | **Review** |
+| `withdraw` | `FlashLoanGuardContract::withdraw` | flash loan guard tests (missing-deposit panic/TTL tracked by #1565) | **Gap** |
+
+### Gap summary update (additional contracts)
+
+| Area | Gaps |
+| --- | --- |
+| Vesting | `cancel_milestone` solvency/state guards require regression coverage (#1559). |
+| Split | Escrow-token rescue protection and failed-payout state transitions require regression coverage (#1562). |
+| Wrapper | Time-lock enforcement on transfers and wrap/deposit pricing parity require regression coverage (#1560). |
+| Flash loan guard | Missing-deposit withdraw path and redundant TTL extension require regression coverage (#1565). |

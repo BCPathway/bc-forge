@@ -9,10 +9,14 @@ import { MintForm } from './MintForm';
 const RECIPIENT = 'GAVTHAJHFEHX4PZ7GR6O5V2DSJ6G6J4U5XQZ4XK7X5XQZ4XK7X5XQZ';
 
 const mockMint = jest.fn();
+const mockGetMaxSupply = jest.fn();
+const mockGetTotalSupply = jest.fn();
 
 jest.mock('@bc-forge/sdk', () => ({
   bcForgeClient: jest.fn().mockImplementation(() => ({
     mint: (...args: unknown[]) => mockMint(...args),
+    getMaxSupply: () => mockGetMaxSupply(),
+    getTotalSupply: () => mockGetTotalSupply(),
     setWalletAdapter: jest.fn(),
     getWalletAdapter: jest.fn(),
   })),
@@ -93,6 +97,10 @@ describe('MintForm', () => {
   beforeEach(() => {
     mockMint.mockReset();
     mockMint.mockResolvedValue({ success: true, hash: 'ABC123HASH' });
+    mockGetMaxSupply.mockReset();
+    mockGetMaxSupply.mockResolvedValue(1_000n);
+    mockGetTotalSupply.mockReset();
+    mockGetTotalSupply.mockResolvedValue(250n);
   });
 
   describe('validation', () => {
@@ -179,6 +187,73 @@ describe('MintForm', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'Amount must be a positive integer.',
       );
+    });
+  });
+
+  describe('supply headroom (#1667)', () => {
+    it('computes large caps exactly', async () => {
+      const max = 1_000_000_000_000_000_000_000_000n;
+      mockGetMaxSupply.mockResolvedValue(max);
+      mockGetTotalSupply.mockResolvedValue(max - 1n);
+
+      renderForm(true, { defaultTo: RECIPIENT });
+      await waitForConnection(true);
+
+      expect(await screen.findByTestId('mint-form-supply')).toHaveTextContent(
+        `Max: ${max.toString()}, current: ${(max - 1n).toString()}, remaining: 1`,
+      );
+    });
+
+    it('shows exhausted capacity as zero rather than negative', async () => {
+      mockGetMaxSupply.mockResolvedValue(100n);
+      mockGetTotalSupply.mockResolvedValue(150n);
+
+      renderForm(true, { defaultTo: RECIPIENT });
+      await waitForConnection(true);
+
+      expect(await screen.findByTestId('mint-form-supply')).toHaveTextContent(
+        'remaining: 0',
+      );
+    });
+
+    it('shows an unavailable cap without fabricating zero', async () => {
+      mockGetMaxSupply.mockRejectedValue(new Error('rpc down'));
+
+      renderForm(true, { defaultTo: RECIPIENT });
+      await waitForConnection(true);
+
+      expect(
+        await screen.findByTestId('mint-form-supply-unavailable'),
+      ).toHaveTextContent('Max supply unavailable');
+      expect(screen.queryByText(/remaining: 0/)).not.toBeInTheDocument();
+    });
+
+    it('shows an unbounded cap as unlimited', async () => {
+      mockGetMaxSupply.mockResolvedValue(null);
+
+      renderForm(true, { defaultTo: RECIPIENT });
+      await waitForConnection(true);
+
+      expect(await screen.findByTestId('mint-form-supply')).toHaveTextContent(
+        'Unlimited supply',
+      );
+    });
+
+    it('refreshes supply readings after a confirmed mint', async () => {
+      renderForm(true, { defaultTo: RECIPIENT });
+      await waitForConnection(true);
+      await screen.findByTestId('mint-form-supply');
+      const maxCallsBefore = mockGetMaxSupply.mock.calls.length;
+      const totalCallsBefore = mockGetTotalSupply.mock.calls.length;
+
+      fireEvent.change(amountInput(), { target: { value: '1' } });
+      fireEvent.click(submitButton());
+
+      await waitFor(() => expect(mockMint).toHaveBeenCalledTimes(1));
+      await waitFor(() => {
+        expect(mockGetMaxSupply.mock.calls.length).toBeGreaterThan(maxCallsBefore);
+        expect(mockGetTotalSupply.mock.calls.length).toBeGreaterThan(totalCallsBefore);
+      });
     });
   });
 

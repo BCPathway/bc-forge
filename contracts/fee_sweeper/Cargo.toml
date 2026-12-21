@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "bc-forge-fee-sweeper"
 version = "0.1.0"
 edition = "2021"
@@ -19,6 +19,8 @@ soroban-sdk = "30.1.0"
 soroban-sdk = { version = "30.1.0", features = ["testutils"] }
 bc-forge-token = { path = "../token", features = ["testutils"] }
 bc-forge-admin = { path = "../admin" }
+bc-forge-ttl = { path = "../ttl" }
 
 [features]
 testutils = ["soroban-sdk/testutils"]
+

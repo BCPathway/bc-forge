@@ -1,5 +1,6 @@
-import type { PrismaClient, IndexedLedger } from '@prisma/client';
-import type { rpc as SorobanRpc } from '@stellar/stellar-sdk';
+import type { PrismaClient, IndexedLedger } from "@prisma/client";
+import type { rpc as SorobanRpc } from "@stellar/stellar-sdk";
+import { fromBigInt, toBigInt } from "./ledger";
 
 export const REORG_LOOKBACK_LEDGERS = 1000;
 const SINGLETON_CURSOR_ID = 1;
@@ -16,7 +17,70 @@ export interface LedgerCursorState {
   parentHash: string | null;
 }
 
-type LedgerRpc = Pick<SorobanRpc.Server, 'getLedgers'>;
+type LedgerRpc = Pick<SorobanRpc.Server, "getLedgers">;
+
+/** RPC providers cap `getLedgers` pages, so ranges are read in pieces. */
+const LEDGER_PAGE_SIZE = 200;
+
+export async function fetchLedgerRange(
+  rpc: LedgerRpc,
+  startLedger: number,
+  endLedger: number,
+): Promise<SorobanRpc.Api.LedgerResponse[]> {
+  const ledgers: SorobanRpc.Api.LedgerResponse[] = [];
+  let next = startLedger;
+  while (next <= endLedger) {
+    const response = await rpc.getLedgers({
+      startLedger: next,
+      pagination: { limit: Math.min(LEDGER_PAGE_SIZE, endLedger - next + 1) },
+    });
+    const page = response.ledgers.filter(
+      (ledger) => ledger.sequence >= next && ledger.sequence <= endLedger,
+    );
+    if (page.length === 0) break;
+    ledgers.push(...page);
+    next = page[page.length - 1]!.sequence + 1;
+  }
+  return ledgers;
+}
+
+/** Recompute balances for addresses touched by rolled-back token events. */
+async function rebuildHolders(tx: any, addresses: Set<string>): Promise<void> {
+  for (const address of addresses) {
+    const [mints, burns, transfers] = await Promise.all([
+      tx.mint.findMany({ where: { to: address } }),
+      tx.burn.findMany({ where: { from: address } }),
+      tx.transfer.findMany({
+        where: { OR: [{ from: address }, { to: address }] },
+      }),
+    ]);
+    let balance = 0n;
+    let ledger = 0;
+    const apply = (row: { amount: string; ledger: number }, sign: bigint) => {
+      balance += toBigInt(row.amount) * sign;
+      ledger = Math.max(ledger, row.ledger);
+    };
+    for (const row of mints) apply(row, 1n);
+    for (const row of burns) apply(row, -1n);
+    for (const row of transfers) {
+      // A self-transfer adds and removes the same amount.
+      apply(
+        row,
+        (row.to === address ? 1n : 0n) - (row.from === address ? 1n : 0n),
+      );
+    }
+    if (balance === 0n) {
+      await tx.holder.deleteMany({ where: { address } });
+      continue;
+    }
+    const data = { balance: fromBigInt(balance), ledger };
+    await tx.holder.upsert({
+      where: { address },
+      update: data,
+      create: { address, ...data },
+    });
+  }
+}
 
 export function toLedgerCoordinate(
   ledger: SorobanRpc.Api.LedgerResponse,
@@ -94,24 +158,6 @@ export async function seedLedgerCheckpoints(
   ]);
 }
 
-function buildRewindOperations(
-  prisma: PrismaClient,
-  rewindLedger: number,
-  update: LedgerCursorState,
-) {
-  return [
-    prisma.mint.deleteMany({ where: { ledger: { gt: rewindLedger } } }),
-    prisma.burn.deleteMany({ where: { ledger: { gt: rewindLedger } } }),
-    prisma.transfer.deleteMany({ where: { ledger: { gt: rewindLedger } } }),
-    prisma.indexedLedger.deleteMany({ where: { ledger: { gt: rewindLedger } } }),
-    prisma.lastIndexedLedger.upsert({
-      where: { id: SINGLETON_CURSOR_ID },
-      update,
-      create: { id: SINGLETON_CURSOR_ID, ...update },
-    }),
-  ];
-}
-
 /** Compare persisted coordinates with RPC and roll back to their last common ledger. */
 export async function reconcileLedgerCursor(
   prisma: PrismaClient,
@@ -124,16 +170,15 @@ export async function reconcileLedgerCursor(
   const [persisted, remote] = await Promise.all([
     prisma.indexedLedger.findMany({
       where: { ledger: { gte: scanStart, lte: cursor.ledger } },
-      orderBy: { ledger: 'asc' },
+      orderBy: { ledger: "asc" },
     }),
-    rpc.getLedgers({
-      startLedger: scanStart,
-      pagination: { limit: REORG_LOOKBACK_LEDGERS },
-    }),
+    fetchLedgerRange(rpc, scanStart, cursor.ledger),
   ]);
+  // An empty answer says nothing about a fork; never roll back on it.
+  if (remote.length === 0) return cursor.ledger;
 
   const remoteBySequence = new Map(
-    remote.ledgers.map((ledger) => [ledger.sequence, toLedgerCoordinate(ledger)]),
+    remote.map((ledger) => [ledger.sequence, toLedgerCoordinate(ledger)]),
   );
 
   let commonCheckpoint: IndexedLedger | LedgerCoordinate | null = null;
@@ -189,12 +234,54 @@ export async function reconcileLedgerCursor(
         hash: commonCheckpoint.hash,
         parentHash: commonCheckpoint.parentHash,
       }
-    : {
-        ledger: rewindLedger,
-        hash: null,
-        parentHash: null,
-      };
+    : { ledger: rewindLedger, hash: null, parentHash: null };
 
-  await prisma.$transaction(buildRewindOperations(prisma, rewindLedger, update));
+  const orphaned = { ledger: { gt: rewindLedger } };
+  await prisma.$transaction(
+    async (tx) => {
+      const [mints, burns, transfers, payouts] = await Promise.all([
+        tx.mint.findMany({ where: orphaned }),
+        tx.burn.findMany({ where: orphaned }),
+        tx.transfer.findMany({ where: orphaned }),
+        tx.splitDistribution.findMany({ where: orphaned }),
+      ]);
+      const holders = new Set<string>([
+        ...mints.map((row) => row.to),
+        ...burns.map((row) => row.from),
+        ...transfers.flatMap((row) => [row.from, row.to]),
+      ]);
+
+      await tx.mint.deleteMany({ where: orphaned });
+      await tx.burn.deleteMany({ where: orphaned });
+      await tx.transfer.deleteMany({ where: orphaned });
+      await tx.vaultDeposit.deleteMany({ where: orphaned });
+      await tx.vaultWithdrawal.deleteMany({ where: orphaned });
+      await tx.vaultClaim.deleteMany({ where: orphaned });
+      await tx.wrapperUpdate.deleteMany({ where: orphaned });
+      await tx.vestingClaim.deleteMany({ where: orphaned });
+      await tx.splitDistribution.deleteMany({ where: orphaned });
+      await tx.splitFailure.deleteMany({ where: orphaned });
+      await tx.supplyPoint.deleteMany({ where: orphaned });
+      await tx.dailyActiveUsers.deleteMany({ where: orphaned });
+      await tx.dailySupplySnapshot.deleteMany({ where: orphaned });
+      await tx.indexedLedger.deleteMany({ where: orphaned });
+
+      // A payout that no longer exists cannot have resolved an older failure.
+      for (const { invoiceId, recipient } of payouts) {
+        await tx.splitFailure.updateMany({
+          where: { invoiceId, recipient },
+          data: { resolved: false },
+        });
+      }
+      await rebuildHolders(tx, holders);
+      await tx.lastIndexedLedger.upsert({
+        where: { id: SINGLETON_CURSOR_ID },
+        update,
+        create: { id: SINGLETON_CURSOR_ID, ...update },
+      });
+    },
+    { timeout: 60_000 },
+  );
+
   return rewindLedger;
 }

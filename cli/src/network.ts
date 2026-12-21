@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { Command, Option } from "commander";
+import {
+  getActiveProfile,
+  loadConfigFile,
+  setActiveProfile,
+} from "./utils/config-parser.js";
 
 /**
  * Networks exposed by the CLI `--network` flag.
@@ -270,12 +275,38 @@ export function explicitNetworkOverrides(command: Command): NetworkOverrides {
 }
 
 /**
+ * Network settings from the selected profile. An explicit `--network` flag
+ * wins over the whole profile; explicit URL flags win over their own key.
+ */
+function withProfile(
+  actionCommand: Command,
+  flags: NetworkOverrides,
+): NetworkOverrides {
+  if (!getActiveProfile()) return flags;
+  const parsed = loadConfigFile(actionCommand.opts().config);
+  if (!parsed.success || !parsed.config) {
+    throw new Error(parsed.errors?.join("; ") ?? "Cannot load configuration");
+  }
+  const cli = explicitNetworkOverrides(actionCommand);
+  if (cli.network) return flags;
+  const { network, rpcUrl, networkPassphrase } = parsed.config;
+  return {
+    network: network === "custom" ? flags.network : network,
+    rpcUrl: cli.rpcUrl ?? rpcUrl,
+    networkPassphrase: cli.networkPassphrase ?? networkPassphrase,
+  };
+}
+
+/**
  * Resolve network presets onto the command that is about to run so every
  * subcommand action sees `rpcUrl` and `networkPassphrase`.
  */
 export function attachNetworkResolution(program: Command): void {
   program.hook("preAction", (_thisCommand, actionCommand) => {
-    const resolved = resolveNetworkConfig(mergeNetworkOptions(actionCommand));
+    setActiveProfile(_thisCommand.opts().profile);
+    const resolved = resolveNetworkConfig(
+      withProfile(actionCommand, mergeNetworkOptions(actionCommand)),
+    );
     const assign = (key: "network" | "rpcUrl" | "networkPassphrase", value: string) => {
       if (!hasOption(actionCommand, key)) return;
       if (optionSource(actionCommand, key) === "cli") return;

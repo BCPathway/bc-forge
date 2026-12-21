@@ -106,8 +106,17 @@ export const MintForm: React.FC<MintFormProps> = ({
 }) => {
   const { publicKey, connected } = useWallet();
   const { mint, loading } = useMint();
-  const { data: maxSupply, refetch: refetchMax } = useMaxSupply();
-  const { data: totalSupply, refetch: refetchTotal } = useTotalSupply();
+  const {
+    data: maxSupply,
+    loading: maxSupplyLoading,
+    error: maxSupplyError,
+    refetch: refetchMax,
+  } = useMaxSupply();
+  const {
+    data: totalSupply,
+    loading: totalSupplyLoading,
+    refetch: refetchTotal,
+  } = useTotalSupply();
 
   // The recipient is derived rather than synced by an effect: whatever the user
   // typed wins, then the `defaultTo` prop, then the connected wallet's key. That
@@ -166,6 +175,9 @@ export const MintForm: React.FC<MintFormProps> = ({
       if (result.success) {
         setToast({ status: 'success', hash: result.hash });
         setAmount('');
+        // Supply headroom changed: refresh both readings (fire-and-forget).
+        void refetchMax();
+        void refetchTotal();
         onSuccess?.(result);
       } else {
         const message = `Mint failed with transaction hash: ${result.hash}`;
@@ -204,16 +216,40 @@ export const MintForm: React.FC<MintFormProps> = ({
         </div>
       ) : null}
 
-      {/* Max supply and remaining capacity */}
-      {maxSupply !== null || totalSupply !== null ? (
-        <div style={{ fontSize: 12, color: '#6b7280' }}>
-          {maxSupply === null
-            ? 'Unlimited supply'
-            : totalSupply !== null
-              ? `Max: ${maxSupply.toLocaleString()}, current: ${totalSupply.toLocaleString()}, remaining: ${(maxSupply - totalSupply).toLocaleString()}`
-              : `Max: ${maxSupply.toLocaleString()}`}
+      {/* Max supply and remaining capacity (exact base-unit bigint math) */}
+      {maxSupplyError ? (
+        <div
+          data-testid="mint-form-supply-unavailable"
+          style={{ fontSize: 12, color: '#6b7280' }}
+        >
+          Max supply unavailable
         </div>
-      ) : null}
+      ) : maxSupply === null ? (
+        maxSupplyLoading || totalSupplyLoading ? (
+          <div
+            data-testid="mint-form-supply-loading"
+            style={{ fontSize: 12, color: '#6b7280' }}
+          >
+            Loading supply…
+          </div>
+        ) : (
+          <div
+            data-testid="mint-form-supply"
+            style={{ fontSize: 12, color: '#6b7280' }}
+          >
+            Unlimited supply
+          </div>
+        )
+      ) : (
+        <div
+          data-testid="mint-form-supply"
+          style={{ fontSize: 12, color: '#6b7280' }}
+        >
+          {totalSupply !== null
+            ? `Max: ${maxSupply.toString()}, current: ${totalSupply.toString()}, remaining: ${(maxSupply > totalSupply ? maxSupply - totalSupply : 0n).toString()}`
+            : `Max: ${maxSupply.toString()}`}
+        </div>
+      )}
 
       {error ? (
         <Alert variant="danger" title="Error" onDismiss={() => setError(null)}>

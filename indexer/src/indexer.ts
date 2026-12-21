@@ -5,11 +5,16 @@ import { publishIndexerEvent } from "./events";
 import { applyLedgerEventAggregates, type AggregateStore } from "./aggregates";
 import type { LedgerEvent } from "./ledger";
 import { logger } from "./lib/logger";
-import { setLatestNetworkLedger } from "./metrics";
+import {
+  setIndexedLedger,
+  setLatestNetworkLedger,
+  timeRpc,
+} from "./metrics";
 import {
   hasContinuousParentChain,
   reconcileLedgerCursor,
   seedLedgerCheckpoints,
+  fetchLedgerRange,
   toLedgerCoordinate,
 } from "./cursor";
 
@@ -48,9 +53,12 @@ export async function runIndexer() {
   // 2. Continuous loop
   while (true) {
     try {
-      const currentLedger = (await server.getLatestLedger()).sequence;
+      const currentLedger = (
+        await timeRpc("getLatestLedger", () => server.getLatestLedger())
+      ).sequence;
 
       setLatestNetworkLedger(currentLedger);
+      setIndexedLedger(startLedger - 1);
       const lag = Math.max(0, currentLedger - (startLedger - 1));
       if (lag > LAG_THRESHOLD) {
         logger.warn("indexer lag threshold exceeded", {
@@ -72,11 +80,8 @@ export async function runIndexer() {
       logger.info("indexing ledger range", { startLedger, endLedger });
 
       const ledgerStart = Math.max(1, startLedger - 1);
-      const ledgerResponse = await server.getLedgers({
-        startLedger: ledgerStart,
-        pagination: { limit: endLedger - ledgerStart + 1 },
-      });
-      const coordinates = ledgerResponse.ledgers
+      const ledgers = await timeRpc("getLedgers", () => fetchLedgerRange(server, ledgerStart, endLedger));
+      const coordinates = ledgers
         .filter(
           (ledger) =>
             ledger.sequence >= startLedger && ledger.sequence <= endLedger,
@@ -89,7 +94,7 @@ export async function runIndexer() {
               hash: lastLedger.hash,
               parentHash: lastLedger.parentHash ?? "",
             }
-          : ledgerResponse.ledgers
+          : ledgers
               .filter((ledger) => ledger.sequence === startLedger - 1)
               .map(toLedgerCoordinate)[0];
 
@@ -99,17 +104,19 @@ export async function runIndexer() {
       ) {
         if (lastLedger) {
           await reconcileLedgerCursor(prisma, server, lastLedger);
+          // Resume from the rewound cursor, not the one read before it.
+          lastLedger = await prisma.lastIndexedLedger.findUnique({
+            where: { id: 1 },
+          });
+          startLedger = lastLedger ? lastLedger.ledger + 1 : 1;
         }
         throw new Error(
           `Ledger sequence or parent hash mismatch at ${startLedger}`,
         );
       }
 
-      const events = await fetchWindowEvents(
-        server,
-        startLedger,
-        endLedger,
-        CONTRACT_ID as string,
+      const events = await timeRpc("getEvents", () =>
+        fetchWindowEvents(server, startLedger, endLedger, CONTRACT_ID as string),
       );
 
       for (const event of events) {
@@ -134,8 +141,10 @@ export async function runIndexer() {
           create: { id: 1, ...latestCoordinate },
         }),
       ]);
+      lastLedger = { id: 1, ...latestCoordinate };
 
       startLedger = endLedger + 1;
+      setIndexedLedger(endLedger);
 
       // Small delay to avoid hammering the RPC
       await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -218,6 +227,18 @@ function ledgerCloseTime(event: SorobanRpc.Api.EventResponse): Date {
 }
 
 /**
+ * Date event rows by ledger close time, so time-range filters and daily
+ * rollups follow the chain rather than the moment of ingestion.
+ */
+function eventTimeFields(event: SorobanRpc.Api.EventResponse): {
+  createdAt?: Date;
+} {
+  return (event as { ledgerClosedAt?: unknown }).ledgerClosedAt
+    ? { createdAt: ledgerCloseTime(event) }
+    : {};
+}
+
+/**
  * Persist an event row and its derived holder/supply aggregates in a single
  * transaction so a re-index cannot apply an event twice.
  */
@@ -238,7 +259,9 @@ async function persistEventRow(
         }
       >,
   ) => {
-    const created = await (tx as any)[model].create({ data });
+    const created = await (tx as any)[model].create({
+      data: { ...data, ...eventTimeFields(event) },
+    });
     if (typeof (tx as AggregateStore).holder?.upsert === "function") {
       await applyLedgerEventAggregates(
         tx as unknown as AggregateStore,
@@ -443,6 +466,7 @@ export async function processEvent(
           shares: scValString(decoded[2]),
           ledger: event.ledger,
           txHash: event.txHash,
+          ...eventTimeFields(event),
         });
         publishIndexerEvent({
           type: "vaultDeposit",
@@ -461,6 +485,7 @@ export async function processEvent(
           resultAmount: scValString(decoded[2]),
           ledger: event.ledger,
           txHash: event.txHash,
+          ...eventTimeFields(event),
         });
         publishIndexerEvent({
           type: "wrapperUpdate",
@@ -479,6 +504,7 @@ export async function processEvent(
           resultAmount: scValString(decoded[2]),
           ledger: event.ledger,
           txHash: event.txHash,
+          ...eventTimeFields(event),
         });
         publishIndexerEvent({
           type: "wrapperUpdate",
@@ -533,6 +559,7 @@ export async function processEvent(
           amount: scValString(decoded[1]),
           ledger: event.ledger,
           txHash: event.txHash,
+          ...eventTimeFields(event),
         });
         publishIndexerEvent({
           type: "vestingClaim",
@@ -550,6 +577,7 @@ export async function processEvent(
           amount: scValString(decoded[2]),
           ledger: event.ledger,
           txHash: event.txHash,
+          ...eventTimeFields(event),
         });
         publishIndexerEvent({
           type: "splitDistribution",
@@ -575,6 +603,7 @@ export async function processEvent(
           assets: scValString(decoded[2]),
           ledger: event.ledger,
           txHash: event.txHash,
+          ...eventTimeFields(event),
         });
         publishIndexerEvent({
           type: "vaultWithdraw",
@@ -591,6 +620,7 @@ export async function processEvent(
           amount: scValString(decoded[2]),
           ledger: event.ledger,
           txHash: event.txHash,
+          ...eventTimeFields(event),
         });
         publishIndexerEvent({
           type: "vaultClaim",
@@ -617,6 +647,7 @@ export async function processEvent(
             resolved: false,
             ledger: event.ledger,
             txHash: event.txHash,
+            ...eventTimeFields(event),
           },
         });
         publishIndexerEvent({
