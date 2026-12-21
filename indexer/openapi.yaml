@@ -37,6 +37,8 @@ tags:
     description: Live server-sent event stream
   - name: webhooks
     description: Persisted HTTPS webhook subscriptions
+  - name: vault-operations
+    description: Yield vault, wrapper, vesting, and split operation logs
 
 components:
   securitySchemes:
@@ -447,6 +449,437 @@ components:
             - ok
           example: ok
 
+    VaultDepositRow:
+      type: object
+      required:
+        - id
+        - caller
+        - assets
+        - shares
+        - ledger
+        - txHash
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Internal row identifier (used as pagination cursor).
+          example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+        caller:
+          type: string
+          description: Stellar account that initiated the deposit.
+          example: GABC1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD
+        assets:
+          type: string
+          description: Asset amount deposited (integer string in base units).
+          example: "100000000"
+        shares:
+          type: string
+          description: Vault shares minted to the depositor (integer string in base units).
+          example: "99999900"
+        ledger:
+          type: integer
+          description: Ledger sequence number in which the deposit was confirmed.
+          example: 42000001
+        txHash:
+          type: string
+          description: Transaction hash on the Stellar network.
+          example: "abc123def456..."
+        createdAt:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp when the row was indexed.
+          example: "2026-01-15T12:34:56.789Z"
+
+    VaultDepositPage:
+      type: object
+      required:
+        - data
+        - nextCursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/VaultDepositRow"
+        nextCursor:
+          oneOf:
+            - type: string
+              description: Pass this value as the `cursor` query parameter to retrieve the next page.
+              example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+            - type: "null"
+              description: No further pages exist.
+
+    WrapperUpdateRow:
+      type: object
+      required:
+        - id
+        - kind
+        - caller
+        - amount
+        - resultAmount
+        - ledger
+        - txHash
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Internal row identifier (used as pagination cursor).
+          example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+        kind:
+          type: string
+          description: Wrapper operation topic (e.g. "wrap" or "unwrap").
+          example: wrap
+        caller:
+          type: string
+          description: Stellar account that initiated the wrapper update.
+          example: GABC1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD
+        amount:
+          type: string
+          description: Input asset amount (integer string in base units).
+          example: "100000000"
+        resultAmount:
+          type: string
+          description: Output asset amount (integer string in base units).
+          example: "99999900"
+        ledger:
+          type: integer
+          description: Ledger sequence number in which the update was confirmed.
+          example: 42000001
+        txHash:
+          type: string
+          description: Transaction hash on the Stellar network.
+          example: "abc123def456..."
+        createdAt:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp when the row was indexed.
+          example: "2026-01-15T12:34:56.789Z"
+
+    WrapperUpdatePage:
+      type: object
+      required:
+        - data
+        - nextCursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/WrapperUpdateRow"
+        nextCursor:
+          oneOf:
+            - type: string
+              description: Pass this value as the `cursor` query parameter to retrieve the next page.
+              example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+            - type: "null"
+              description: No further pages exist.
+
+    VestingClaimRow:
+      type: object
+      required:
+        - id
+        - beneficiary
+        - amount
+        - ledger
+        - txHash
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Internal row identifier (used as pagination cursor).
+          example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+        beneficiary:
+          type: string
+          description: Stellar account receiving the vested tokens.
+          example: GABC1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD
+        amount:
+          type: string
+          description: Token amount released (integer string in base units).
+          example: "50000000"
+        ledger:
+          type: integer
+          description: Ledger sequence number in which the claim was confirmed.
+          example: 42000001
+        txHash:
+          type: string
+          description: Transaction hash on the Stellar network.
+          example: "abc123def456..."
+        createdAt:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp when the row was indexed.
+          example: "2026-01-15T12:34:56.789Z"
+
+    VestingClaimPage:
+      type: object
+      required:
+        - data
+        - nextCursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/VestingClaimRow"
+        nextCursor:
+          oneOf:
+            - type: string
+              description: Pass this value as the `cursor` query parameter to retrieve the next page.
+              example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+            - type: "null"
+              description: No further pages exist.
+
+    SplitDistributionRow:
+      type: object
+      required:
+        - id
+        - invoiceId
+        - recipient
+        - amount
+        - ledger
+        - txHash
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Internal row identifier (used as pagination cursor).
+          example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+        invoiceId:
+          type: string
+          description: Split invoice identifier.
+          example: "inv-2026-001"
+        recipient:
+          type: string
+          description: Stellar account receiving the payout.
+          example: GABC1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD
+        amount:
+          type: string
+          description: Payout amount (integer string in base units).
+          example: "50000000"
+        ledger:
+          type: integer
+          description: Ledger sequence number in which the distribution was confirmed.
+          example: 42000001
+        txHash:
+          type: string
+          description: Transaction hash on the Stellar network.
+          example: "abc123def456..."
+        createdAt:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp when the row was indexed.
+          example: "2026-01-15T12:34:56.789Z"
+
+    SplitDistributionPage:
+      type: object
+      required:
+        - data
+        - nextCursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/SplitDistributionRow"
+        nextCursor:
+          oneOf:
+            - type: string
+              description: Pass this value as the `cursor` query parameter to retrieve the next page.
+              example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+            - type: "null"
+              description: No further pages exist.
+
+    VaultWithdrawalRow:
+      type: object
+      required:
+        - id
+        - caller
+        - shares
+        - assets
+        - ledger
+        - txHash
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Internal row identifier (used as pagination cursor).
+          example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+        caller:
+          type: string
+          description: Stellar account that initiated the withdrawal.
+          example: GABC1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD
+        shares:
+          type: string
+          description: Vault shares burned for the withdrawal (integer string in base units).
+          example: "50000000"
+        assets:
+          type: string
+          description: Underlying assets returned to the caller (integer string in base units).
+          example: "100000000"
+        ledger:
+          type: integer
+          description: Ledger sequence number in which the withdrawal was confirmed.
+          example: 42000001
+        txHash:
+          type: string
+          description: Transaction hash on the Stellar network.
+          example: "abc123def456..."
+        createdAt:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp when the row was indexed.
+          example: "2026-01-15T12:34:56.789Z"
+
+    VaultWithdrawalPage:
+      type: object
+      required:
+        - data
+        - nextCursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/VaultWithdrawalRow"
+        nextCursor:
+          oneOf:
+            - type: string
+              description: Pass this value as the `cursor` query parameter to retrieve the next page.
+              example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+            - type: "null"
+              description: No further pages exist.
+
+    VaultClaimRow:
+      type: object
+      required:
+        - id
+        - caller
+        - amount
+        - ledger
+        - txHash
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Internal row identifier (used as pagination cursor).
+          example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+        caller:
+          type: string
+          description: Stellar account that claimed the vault assets.
+          example: GABC1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD
+        amount:
+          type: string
+          description: Claimed asset amount (integer string in base units).
+          example: "100000000"
+        ledger:
+          type: integer
+          description: Ledger sequence number in which the claim was confirmed.
+          example: 42000001
+        txHash:
+          type: string
+          description: Transaction hash on the Stellar network.
+          example: "abc123def456..."
+        createdAt:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp when the row was indexed.
+          example: "2026-01-15T12:34:56.789Z"
+
+    VaultClaimPage:
+      type: object
+      required:
+        - data
+        - nextCursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/VaultClaimRow"
+        nextCursor:
+          oneOf:
+            - type: string
+              description: Pass this value as the `cursor` query parameter to retrieve the next page.
+              example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+            - type: "null"
+              description: No further pages exist.
+
+    SplitFailureRow:
+      type: object
+      required:
+        - id
+        - invoiceId
+        - recipient
+        - amount
+        - retryCount
+        - resolved
+        - ledger
+        - txHash
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Internal row identifier (used as pagination cursor).
+          example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+        invoiceId:
+          type: string
+          description: Split invoice identifier.
+          example: "inv-2026-001"
+        recipient:
+          type: string
+          description: Stellar account that was to receive the failed payout.
+          example: GABC1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234ABCD
+        amount:
+          type: string
+          description: Payout amount that failed (integer string in base units).
+          example: "50000000"
+        retryCount:
+          type: integer
+          description: Number of retry attempts made for this distribution.
+          example: 3
+        resolved:
+          type: boolean
+          description: Whether the failure has been manually resolved.
+          example: false
+        ledger:
+          type: integer
+          description: Ledger sequence number in which the failure was recorded.
+          example: 42000001
+        txHash:
+          type: string
+          description: Transaction hash on the Stellar network.
+          example: "abc123def456..."
+        createdAt:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp when the row was first indexed.
+          example: "2026-01-15T12:34:56.789Z"
+        updatedAt:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp of the last state change.
+          example: "2026-01-16T12:34:56.789Z"
+
+    SplitFailurePage:
+      type: object
+      required:
+        - data
+        - nextCursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/SplitFailureRow"
+        nextCursor:
+          oneOf:
+            - type: string
+              description: Pass this value as the `cursor` query parameter to retrieve the next page.
+              example: "01920f4e-6c3b-7d3a-bf42-8c7a0f3e1d2b"
+            - type: "null"
+              description: No further pages exist.
+
 security:
   - BearerAuth: []
 
@@ -828,6 +1261,316 @@ paths:
                 $ref: "#/components/schemas/Stats"
         "401":
           description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/vault-deposits:
+    get:
+      operationId: listVaultDeposits
+      tags:
+        - vault-operations
+      summary: List yield-vault and wrapper deposit logs
+      description: |
+        Returns a cursor-paginated list of vault deposit events in reverse-chronological
+        order (newest first).
+
+        Optional filters:
+        - `address` — match the `caller` field exactly.
+        - `from_ledger` — include only rows at or after the given ledger sequence.
+      parameters:
+        - $ref: "#/components/parameters/address"
+        - $ref: "#/components/parameters/from_ledger"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Paginated list of vault deposit events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VaultDepositPage"
+        "400":
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or incorrect bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/wrapper-updates:
+    get:
+      operationId: listWrapperUpdates
+      tags:
+        - vault-operations
+      summary: List wrapper wrap and unwrap logs
+      description: |
+        Returns a cursor-paginated list of wrapper update events in reverse-chronological
+        order (newest first).
+
+        Optional filters:
+        - `address` — match the `caller` field exactly.
+        - `from_ledger` — include only rows at or after the given ledger sequence.
+      parameters:
+        - $ref: "#/components/parameters/address"
+        - $ref: "#/components/parameters/from_ledger"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Paginated list of wrapper update events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WrapperUpdatePage"
+        "400":
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or incorrect bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/vesting-claims:
+    get:
+      operationId: listVestingClaims
+      tags:
+        - vault-operations
+      summary: List vesting token-release logs
+      description: |
+        Returns a cursor-paginated list of vesting claim events in reverse-chronological
+        order (newest first).
+
+        Optional filters:
+        - `address` — match the `beneficiary` field exactly.
+        - `from_ledger` — include only rows at or after the given ledger sequence.
+      parameters:
+        - $ref: "#/components/parameters/address"
+        - $ref: "#/components/parameters/from_ledger"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Paginated list of vesting claim events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VestingClaimPage"
+        "400":
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or incorrect bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/split-distributions:
+    get:
+      operationId: listSplitDistributions
+      tags:
+        - vault-operations
+      summary: List successful split payout logs
+      description: |
+        Returns a cursor-paginated list of successful split distribution events in
+        reverse-chronological order (newest first).
+
+        Optional filters:
+        - `address` — match the `recipient` field exactly.
+        - `from_ledger` — include only rows at or after the given ledger sequence.
+      parameters:
+        - $ref: "#/components/parameters/address"
+        - $ref: "#/components/parameters/from_ledger"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Paginated list of split distribution events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SplitDistributionPage"
+        "400":
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or incorrect bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/vault-withdrawals:
+    get:
+      operationId: listVaultWithdrawals
+      tags:
+        - vault-operations
+      summary: List vault withdrawal logs
+      description: |
+        Returns a cursor-paginated list of vault withdrawal events in reverse-chronological
+        order (newest first).
+
+        Optional filters:
+        - `address` — match the `caller` field exactly.
+        - `from_ledger` — include only rows at or after the given ledger sequence.
+      parameters:
+        - $ref: "#/components/parameters/address"
+        - $ref: "#/components/parameters/from_ledger"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Paginated list of vault withdrawal events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VaultWithdrawalPage"
+        "400":
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or incorrect bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/vault-claims:
+    get:
+      operationId: listVaultClaims
+      tags:
+        - vault-operations
+      summary: List vault claim logs
+      description: |
+        Returns a cursor-paginated list of vault claim events in reverse-chronological
+        order (newest first).
+
+        Optional filters:
+        - `address` — match the `caller` field exactly.
+        - `from_ledger` — include only rows at or after the given ledger sequence.
+      parameters:
+        - $ref: "#/components/parameters/address"
+        - $ref: "#/components/parameters/from_ledger"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Paginated list of vault claim events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VaultClaimPage"
+        "400":
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or incorrect bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/split-failures:
+    get:
+      operationId: listSplitFailures
+      tags:
+        - vault-operations
+      summary: List failed split payout logs
+      description: |
+        Returns a cursor-paginated list of failed split distribution events in
+        reverse-chronological order (newest first).
+
+        Optional filters:
+        - `address` — alias for `recipient`, match the `recipient` field exactly.
+        - `invoice_id` — filter by split invoice identifier.
+        - `recipient` — match the `recipient` field exactly.
+        - `from_ledger` — include only rows at or after the given ledger sequence.
+      parameters:
+        - $ref: "#/components/parameters/address"
+        - $ref: "#/components/parameters/from_ledger"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Paginated list of split failure events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SplitFailurePage"
+        "400":
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or incorrect bearer token.
           content:
             application/json:
               schema:
