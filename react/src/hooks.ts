@@ -1206,6 +1206,40 @@ export function useTotalSupply() {
 }
 
 /**
+/**
+ * Hook to fetch the maximum token supply (ceiling).
+ *
+ * Returns `null` if no cap is set (i.e., unlimited supply), or the cap value
+ * in base units. The value is refreshed automatically on mount.
+ */
+export function useMaxSupply() {
+  const client = useBcForgeClient();
+  const [data, setData] = useState<bigint | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+
+  const fetchMaxSupply = useCallback(async () => {
+    try {
+      setLoading(true);
+      const maxSupply = await client.getMaxSupply();
+      setData(maxSupply);
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      setLoading(false);
+    }
+  }, [client]);
+
+  useEffect(() => {
+    void (async () => {
+      await fetchMaxSupply();
+    })();
+  }, [fetchMaxSupply]);
+
+  return { data, loading, error, refetch: fetchMaxSupply };
+}
+
+/**
  * Hook to perform transfer operations.
  *
  * `source` is optional: when omitted, the connected wallet adapter signs the
