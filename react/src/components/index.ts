@@ -115,6 +115,9 @@ export type { TokenCardProps } from "./TokenCard";
 export { MintForm, MINT_FORM_ERRORS } from "./MintForm";
 export type { MintFormProps } from "./MintForm";
 
+export { BatchMintModal, parseBatchMintCsv } from "./BatchMintModal";
+export type { BatchMintModalProps, BatchMintRow } from "./BatchMintModal";
+
 export {
   VaultDepositWidget,
   VAULT_DEPOSIT_NO_ACCOUNT,
