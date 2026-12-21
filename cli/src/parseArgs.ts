@@ -19,6 +19,8 @@ import { createPauseCommand } from "./commands/pause.js";
 import { createMultisigCommand } from "./commands/multisig.js";
 import { createInitCommand } from "./commands/init.js";
 import { createDeploymentsCommand } from "./commands/deployments.js";
+import { createMetadataCommand } from "./commands/metadata.js";
+import { createAllowanceCommand } from "./commands/allowance.js";
 import { createCompletionsCommand } from "./commands/completions.js";
 import { createWizardCommand } from "./commands/wizard.js";
 import { createSnapshotCommand } from "./commands/snapshot.js";
@@ -95,7 +97,10 @@ export function buildProgram(): Command {
     .addCommand(createEstimateGasCommand())
     .addCommand(createTtlCommand())
     .addCommand(createSignCommand())
-    .addCommand(createEventsCommand());
+    .addCommand(createEventsCommand())
+    .addCommand(createMetadataCommand())
+    .addCommand(createAllowanceCommand())
+    .addCommand(createCompletionsCommand());
 
 
   return program;

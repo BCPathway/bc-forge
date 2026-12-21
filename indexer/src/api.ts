@@ -786,6 +786,31 @@ export function createApiRouter(
    * Balances are derived from the indexed mint, transfer, and burn events at
    * ingestion time; holders with a zero balance are not listed.
    */
+  /**
+   * GET /upgrades
+   * Retrieve upgrade logs by contract with ledger, transaction and emitted hash/actor.
+   */
+  router.get(
+    "/upgrades",
+    asyncHandler(async (req, res) => {
+      const address = parseAddress(req.query);
+      const fromLedger = parseFromLedger(req.query);
+      if (fromLedger === null) {
+        res.status(400).json({
+          error: "Invalid from_ledger: must be a non-negative integer",
+        });
+        return;
+      }
+      const where = buildAddressFieldWhere("contract", address, fromLedger);
+      await handlePaginatedList(
+        req,
+        res,
+        getPrismaClient().upgrade,
+        where,
+      );
+    }),
+  );
+
   router.get(
     "/holders",
     asyncHandler(async (req, res) => {

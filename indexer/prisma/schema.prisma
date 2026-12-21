@@ -274,3 +274,13 @@ model FrozenAccount {
   @@index([ledger])
   @@index([createdAt, id])
 }
+
+model Upgrade {
+  id           String   @id @default(uuid())
+  contract     String
+  ledger       Int
+  txHash       String   @unique
+  actor        String
+  status       String
+  createdAt    DateTime @default(now())
+}
