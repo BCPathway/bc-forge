@@ -25,12 +25,16 @@ function ConfigForm({
   config,
   onConfigChange,
   isConnected,
+  walletPending = false,
+  walletError,
   onConnect,
   onDisconnect,
 }: {
   config: AppConfig;
   onConfigChange: (config: Partial<AppConfig>) => void;
   isConnected: boolean;
+  walletPending?: boolean;
+  walletError?: string | null;
   onConnect: () => void;
   onDisconnect: () => void;
 }) {
@@ -92,17 +96,22 @@ function ConfigForm({
         <button
           className="btn btn-primary"
           onClick={onConnect}
-          disabled={isConnected || !StrKey.isValidContract(config.contractId) || !config.rpcUrl}
+          disabled={walletPending || isConnected || !StrKey.isValidContract(config.contractId) || !config.rpcUrl}
         >
           {isConnected ? 'Connected' : 'Connect Wallet'}
         </button>
         
         {isConnected && (
-          <button className="btn btn-secondary" onClick={onDisconnect}>
+          <button className="btn btn-secondary" onClick={onDisconnect} disabled={walletPending}>
             Disconnect
           </button>
         )}
       </div>
+      {walletError && (
+        <div className="error-message" role="alert">
+          {walletError}
+        </div>
+      )}
     </div>
   );
 }
@@ -353,31 +362,38 @@ function AppContent({
   // Since the client is created in the provider, we'll manage wallet state here
   const [walletAddress, setWalletAddress] = useState<string | undefined>();
   const [walletAdapter, setWalletAdapter] = useState<WalletAdapter | null>(null);
+  const [walletError, setWalletError] = useState<string | null>(null);
+  const [walletPending, setWalletPending] = useState(false);
 
   const connectWallet = useCallback(async () => {
-    if (!walletAdapter) {
-      const adapter = new FreighterAdapter();
-      setWalletAdapter(adapter);
-      client.setWalletAdapter(adapter);
-    }
-    
+    setWalletError(null);
+    setWalletPending(true);
     try {
+      const adapter = walletAdapter ?? new FreighterAdapter();
+      client.setWalletAdapter(adapter);
+      setWalletAdapter(adapter);
       const address = await client.connectWallet();
-      if (address) {
-        setWalletAddress(address);
-      }
+      if (!address) throw new Error('Wallet did not return an address');
+      setWalletAddress(address);
     } catch (err) {
       console.error('Failed to connect wallet:', err);
-      alert('Failed to connect wallet: ' + (err instanceof Error ? err.message : String(err)));
+      setWalletError('Failed to connect wallet: ' + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setWalletPending(false);
     }
   }, [client, walletAdapter]);
 
   const disconnectWallet = useCallback(async () => {
+    setWalletError(null);
+    setWalletPending(true);
     try {
       await client.disconnectWallet();
       setWalletAddress(undefined);
     } catch (err) {
       console.error('Failed to disconnect wallet:', err);
+      setWalletError('Failed to disconnect wallet: ' + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setWalletPending(false);
     }
   }, [client]);
 
@@ -387,6 +403,8 @@ function AppContent({
         config={config}
         onConfigChange={onConfigChange}
         isConnected={!!walletAddress}
+        walletPending={walletPending}
+        walletError={walletError}
         onConnect={connectWallet}
         onDisconnect={disconnectWallet}
       />
