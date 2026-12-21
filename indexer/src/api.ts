@@ -447,6 +447,30 @@ export function createApiRouter(
   });
 
   /**
+   * GET /webhooks
+   * List registered webhook targets (no secrets/credentials).
+   */
+  router.get(
+    "/webhooks",
+    asyncHandler(async (req, res) => {
+      const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+      const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize ?? 20) || 20));
+      const skip = (page - 1) * pageSize;
+      const client = getPrismaClient() as any;
+      const [items, total] = await Promise.all([
+        client.webhook.findMany({
+          skip,
+          take: pageSize,
+          orderBy: { createdAt: "desc" },
+          select: { id: true, url: true, createdAt: true, eventTypes: true },
+        }),
+        client.webhook.count(),
+      ]);
+      res.json({ data: items, pagination: { page, pageSize, total } });
+    }),
+  );
+
+  /**
    * POST /webhooks
    * Register an HTTPS webhook target. Re-registering the same URL is
    * idempotent and returns the existing row.
@@ -454,18 +478,32 @@ export function createApiRouter(
   router.post(
     "/webhooks",
     asyncHandler(async (req, res) => {
-      const rawUrl = (req.body as { url?: unknown } | undefined)?.url;
+      const body = (req.body as { url?: unknown; eventTypes?: unknown } | undefined) ?? {};
+      const rawUrl = body.url;
       const safety = await validateWebhookUrl(rawUrl);
       if (!safety.ok) {
         res.status(400).json({ error: safety.reason ?? "invalid webhook url" });
         return;
       }
 
+      let eventTypes: string[] | undefined;
+      if (body.eventTypes !== undefined) {
+        if (!Array.isArray(body.eventTypes) || body.eventTypes.some((t) => typeof t !== "string" || !t.trim())) {
+          res.status(400).json({ error: "eventTypes must be an array of non-empty strings" });
+          return;
+        }
+        eventTypes = [...new Set(body.eventTypes.map((t) => t.trim()))];
+      }
+
       const parsed = new URL(rawUrl as string);
-      const webhook = await getPrismaClient().webhook.upsert({
+      const client = getPrismaClient() as any;
+      const data: any = { url: parsed.toString() };
+      if (eventTypes) data.eventTypes = eventTypes;
+      const webhook = await client.webhook.upsert({
         where: { url: parsed.toString() },
-        update: {},
-        create: { url: parsed.toString() },
+        update: eventTypes ? { eventTypes } : {},
+        create: data,
+        select: { id: true, url: true, createdAt: true, eventTypes: true },
       });
 
       res.status(201).json({ data: webhook });
