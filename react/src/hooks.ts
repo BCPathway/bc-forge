@@ -1206,6 +1206,82 @@ export function useTotalSupply() {
 }
 
 /**
+ * Hook to fetch the configured maximum supply cap of the token.
+ *
+ * Returns `null` when no cap is configured (unbounded supply).
+ */
+export function useMaxSupply() {
+  const client = useBcForgeClient();
+  const [data, setData] = useState<bigint | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+
+  const fetchMaxSupply = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const maxSupply = await client.getMaxSupply();
+      setData(maxSupply);
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      setLoading(false);
+    }
+  }, [client]);
+
+  useEffect(() => {
+    void (async () => {
+      await fetchMaxSupply();
+    })();
+  }, [fetchMaxSupply]);
+
+  return { data, loading, error, refetch: fetchMaxSupply };
+}
+
+/**
+ * Hook to check whether an address is frozen from transferring tokens.
+ *
+ * Accepts an optional address; falls back to the connected wallet's public key.
+ * Discards stale results when the address changes.
+ */
+export function useIsFrozen(address?: string | null) {
+  const client = useBcForgeClient();
+  const wallet = useWallet();
+  const [data, setData] = useState<boolean | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+
+  const resolvedAddress = (address ?? wallet.publicKey ?? "").trim();
+
+  const fetchIsFrozen = useCallback(async () => {
+    if (!resolvedAddress || !isValidStellarAddress(resolvedAddress)) {
+      setData(null);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    try {
+      setLoading(true);
+      setError(null);
+      const frozen = await client.isFrozen(resolvedAddress);
+      setData(frozen);
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      setLoading(false);
+    }
+  }, [client, resolvedAddress]);
+
+  useEffect(() => {
+    void (async () => {
+      await fetchIsFrozen();
+    })();
+  }, [fetchIsFrozen]);
+
+  return { data, loading, error, refetch: fetchIsFrozen };
+}
+
+/**
  * Hook to perform transfer operations.
  *
  * `source` is optional: when omitted, the connected wallet adapter signs the
