@@ -45,6 +45,13 @@ export type VersionRunner = (command: 'rustc' | 'stellar') => Promise<string>;
 export interface DoctorRpc {
   getHealth(): Promise<{ status?: string } & Record<string, unknown>>;
   getLedgerEntries: SorobanRpc.Server['getLedgerEntries'];
+  getLatestLedger(): Promise<{ sequence: number } & Record<string, unknown>>;
+}
+
+/** Subset of the indexer API the doctor needs. */
+export interface IndexerApi {
+  getHealth(): Promise<{ status?: string } & Record<string, unknown>>;
+  getLastIndexedLedger(): Promise<{ ledger?: number } & Record<string, unknown>>;
 }
 
 function compareVersions(a: string, b: string): number {
@@ -118,6 +125,86 @@ export async function checkRpcHealth(rpc: DoctorRpc): Promise<DoctorCheck> {
   }
 }
 
+/** Checks that the indexer API answers a health probe. */
+export async function checkIndexerHealth(indexer: IndexerApi): Promise<DoctorCheck> {
+  try {
+    const health = await indexer.getHealth();
+    const status = typeof health?.status === 'string' ? health.status : 'unknown';
+    if (status === 'healthy' || status === 'ok') {
+      return { name: 'indexer', status: 'ok', detail: `Indexer is healthy (${status})` };
+    }
+    return { name: 'indexer', status: 'warn', detail: `Indexer health reports "${status}"` };
+  } catch (err: any) {
+    return { name: 'indexer', status: 'fail', detail: `Indexer health check failed: ${err.message}` };
+  }
+}
+
+/** Compares the last indexed ledger against the RPC's latest ledger to report lag. */
+export async function checkLedgerLag(
+  indexer: IndexerApi,
+  rpc: DoctorRpc,
+): Promise<DoctorCheck> {
+  let lastIndexed: number | undefined;
+  try {
+    const indexed = await indexer.getLastIndexedLedger();
+    lastIndexed = indexed.ledger;
+  } catch (err: any) {
+    return {
+      name: 'ledger-lag',
+      status: 'warn',
+      detail: `Could not read last indexed ledger: ${err.message}`,
+    };
+  }
+
+  let currentLedger: number | undefined;
+  try {
+    const latest = await rpc.getLatestLedger();
+    currentLedger = latest.sequence;
+  } catch (err: any) {
+    return {
+      name: 'ledger-lag',
+      status: 'warn',
+      detail: `Could not read current ledger from RPC: ${err.message}`,
+    };
+  }
+
+  if (lastIndexed === undefined || currentLedger === undefined) {
+    return {
+      name: 'ledger-lag',
+      status: 'warn',
+      detail: 'Unable to determine ledger lag (missing ledger data)',
+    };
+  }
+
+  const lag = currentLedger - lastIndexed;
+  if (lag < 0) {
+    return {
+      name: 'ledger-lag',
+      status: 'warn',
+      detail: `Indexer ledger (${lastIndexed}) is ahead of RPC ledger (${currentLedger})`,
+    };
+  }
+  if (lag > 100) {
+    return {
+      name: 'ledger-lag',
+      status: 'fail',
+      detail: `Indexer ledger lag is ${lag} ledgers behind RPC (indexed ${lastIndexed}, current ${currentLedger})`,
+    };
+  }
+  if (lag > 10) {
+    return {
+      name: 'ledger-lag',
+      status: 'warn',
+      detail: `Indexer ledger lag is ${lag} ledgers behind RPC (indexed ${lastIndexed}, current ${currentLedger})`,
+    };
+  }
+  return {
+    name: 'ledger-lag',
+    status: 'ok',
+    detail: `Indexer is ${lag} ledger${lag === 1 ? '' : 's'} behind RPC (indexed ${lastIndexed}, current ${currentLedger})`,
+  };
+}
+
 /**
  * Reports whether a deployed contract's instance TTL is comfortably above the
  * warning threshold.
@@ -184,6 +271,7 @@ export async function checkContractTtl(
 export interface DoctorDeps {
   versionRunner?: VersionRunner;
   rpc?: DoctorRpc;
+  indexer?: IndexerApi;
   contracts?: Array<{ name: string; deployment: ContractDeploymentConfig }>;
   ttlWarningLedgers?: number;
 }
@@ -210,6 +298,14 @@ export async function runDoctor(deps: DoctorDeps = {}): Promise<DoctorResult> {
     }
   }
 
+  const indexer = deps.indexer;
+  if (indexer) {
+    checks.push(await checkIndexerHealth(indexer));
+    if (rpc) {
+      checks.push(await checkLedgerLag(indexer, rpc));
+    }
+  }
+
   return { checks, allOk: checks.every((c) => c.status !== 'fail') };
 }
 
@@ -220,13 +316,17 @@ export async function runDoctor(deps: DoctorDeps = {}): Promise<DoctorResult> {
 export function createDoctorCommand(): Command {
   const cmd = new Command('doctor')
     .description(
-      'Check toolchain versions, RPC health, and deployed contract instance TTLs'
+      'Check toolchain versions, RPC health, indexer reachability, ledger lag, and deployed contract instance TTLs'
     )
     .option('-c, --config <file>', 'Path to a .bc-forge.json deployment configuration file')
     .option(
       '--ttl-warning-ledgers <n>',
       'Warn when a contract instance TTL ends before this many ledgers',
       String(DEFAULT_TTL_WARNING_LEDGERS)
+    )
+    .option(
+      '--indexer-url <url>',
+      'Indexer API base URL for health and ledger-lag checks (defaults to INDEXER_URL env var)'
     );
 
   addNetworkOptions(cmd);
@@ -250,8 +350,24 @@ export function createDoctorCommand(): Command {
         allowHttp: clientConfig.rpcUrl.startsWith('http://')
       });
 
+      const indexerUrl = options.indexerUrl ?? process.env.INDEXER_URL;
+      let indexer: IndexerApi | undefined;
+      if (indexerUrl) {
+        indexer = {
+          getHealth: async () => {
+            const res = await fetch(`${indexerUrl}/health`);
+            return res.json() as Promise<{ status?: string } & Record<string, unknown>>;
+          },
+          getLastIndexedLedger: async () => {
+            const res = await fetch(`${indexerUrl}/api/v1/stats`);
+            return res.json() as Promise<{ ledger?: number } & Record<string, unknown>>;
+          },
+        };
+      }
+
       const result = await runDoctor({
         rpc: server as unknown as DoctorRpc,
+        indexer,
         contracts,
         ttlWarningLedgers: Number(options.ttlWarningLedgers) || DEFAULT_TTL_WARNING_LEDGERS
       });

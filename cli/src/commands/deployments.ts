@@ -13,6 +13,8 @@ import {
   DEFAULT_REGISTRY_PATH,
   registerDeploymentAlias,
   resolveContractReference,
+  readDeploymentsDocument,
+  networksFromDocument,
 } from '../utils/registry.js';
 
 function selectedNetwork(command: Command): string {
@@ -95,5 +97,45 @@ export function createDeploymentsCommand(): Command {
 
   root.addCommand(register);
   root.addCommand(resolve);
+
+  const list = new Command('list')
+    .description('List all deployment aliases for the selected network')
+    .option('-f, --file <path>', 'Registry JSON path', DEFAULT_REGISTRY_PATH)
+    .option('--json', 'Print the registry entries as JSON');
+
+  addNetworkOptions(list);
+
+  list.action((opts: { file: string; json?: boolean }, command: Command) => {
+    try {
+      const network = selectedNetwork(command);
+      const doc = readDeploymentsDocument(opts.file);
+      const networks = networksFromDocument(doc);
+      const aliases = networks[network] ?? {};
+
+      if (opts.json) {
+        writeJson({ network, aliases });
+        return;
+      }
+
+      const entries = Object.entries(aliases);
+      if (entries.length === 0) {
+        logger.info(`No deployment aliases registered for ${network}.`);
+        return;
+      }
+
+      logger.info(`Deployment aliases for ${network}:`);
+      for (const [alias, contractId] of entries) {
+        process.stdout.write(
+          `  ${alias} → ${formatContractIdWithExplorer(contractId, network, getBlockExplorerBaseUrl(network))}\n`,
+        );
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      logger.error(message);
+      process.exitCode = 1;
+    }
+  });
+
+  root.addCommand(list);
   return root;
 }
