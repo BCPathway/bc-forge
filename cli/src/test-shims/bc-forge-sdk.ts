@@ -67,6 +67,10 @@ export class bcForgeClient {
     return 7;
   }
 
+  async getBalance(_address: string): Promise<bigint> {
+    return 0n;
+  }
+
   async getMaxSupply(): Promise<bigint | null> {
     return 1_000_000_000n;
   }
