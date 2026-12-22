@@ -126,9 +126,10 @@ await client.updateMetadata('New Token Name', undefined, adminKeypair);
 await client.updateMetadata('New Token Name', 'NEW', adminKeypair);
 
 // Check the lock state, then permanently lock metadata with a SuperAdmin.
+const superAdminKeypair = Keypair.fromSecret('SXXX...SUPERADMIN');
 const locked = await client.isMetadataLocked();
 if (!locked) {
-  await client.lockMetadata(adminKeypair);
+  await client.lockMetadata(superAdminKeypair);
 }
 ```
 
