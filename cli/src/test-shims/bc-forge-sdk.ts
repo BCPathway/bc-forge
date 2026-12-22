@@ -6,6 +6,13 @@ export interface TransactionResult {
   returnValue?: unknown;
 }
 
+export interface FeeConfig {
+  baseFee: bigint;
+  complexityMultiplier: number;
+  maxFee: bigint;
+  enabled: boolean;
+}
+
 export enum Role {
   Admin = "Admin",
   SuperAdmin = "SuperAdmin",
@@ -69,6 +76,28 @@ export class bcForgeClient {
     _source?: unknown
   ): Promise<TransactionResult> {
     return { success: true, hash: "mock-set-max-supply" };
+  }
+
+  async getFeeConfig(): Promise<FeeConfig | null> {
+    return null;
+  }
+
+  async setFeeConfig(
+    _config: FeeConfig,
+    _source?: unknown
+  ): Promise<TransactionResult> {
+    return { success: true, hash: "mock-set-fee-config" };
+  }
+
+  async getTreasury(): Promise<string | null> {
+    return null;
+  }
+
+  async setTreasury(
+    _treasury: string,
+    _source?: unknown
+  ): Promise<TransactionResult> {
+    return { success: true, hash: "mock-set-treasury" };
   }
 
   async isFrozen(_account: string): Promise<boolean> {

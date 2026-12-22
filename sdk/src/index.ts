@@ -26,6 +26,7 @@ export { bcForgeClient, Role } from './client';
 export type {
   BatchMintRecipient,
   bcForgeClientConfig,
+  FeeConfig,
   RbacInitResult,
   RoleHierarchy,
   TransactionResult,
