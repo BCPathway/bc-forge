@@ -389,8 +389,12 @@ export class bcForgeClient {
     maxSupply: bigint,
     source?: Keypair,
   ): Promise<TransactionResult> {
+    const I128_MAX = (1n << 127n) - 1n;
     if (maxSupply < 0n) {
       throw new Error('Max supply cannot be negative');
+    }
+    if (maxSupply > I128_MAX) {
+      throw new Error('Max supply exceeds maximum i128 value');
     }
     const signerAddress = this.getSignerAddress(source);
     return this.invokeContract(
