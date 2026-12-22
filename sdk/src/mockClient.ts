@@ -36,6 +36,7 @@ export class MockBcForgeClient {
   private roles: Record<string, Set<string>> = {};
   private totalSupply: bigint = 0n;
   private maxSupply: bigint | null = null;
+  private frozenAccounts = new Set<string>();
   private name: string = 'MockToken';
   private symbol: string = 'MOCK';
   private decimals: number = 7;
@@ -131,6 +132,24 @@ export class MockBcForgeClient {
 
   async getAllowance(owner: string, spender: string): Promise<bigint> {
     return this.accounts[owner]?.allowances[spender] ?? 0n;
+  }
+
+  async isFrozen(account: string): Promise<boolean> {
+    return this.frozenAccounts.has(account);
+  }
+
+  async freeze(account: string, _source?: unknown): Promise<TransactionResult> {
+    const failure = this.checkSimulatedFailures();
+    if (failure) return failure;
+    this.frozenAccounts.add(account);
+    return { success: true, hash: `mock-freeze-${Date.now()}` };
+  }
+
+  async unfreeze(account: string, _source?: unknown): Promise<TransactionResult> {
+    const failure = this.checkSimulatedFailures();
+    if (failure) return failure;
+    this.frozenAccounts.delete(account);
+    return { success: true, hash: `mock-unfreeze-${Date.now()}` };
   }
 
   async getAdmin(): Promise<string> {

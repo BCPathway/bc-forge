@@ -968,6 +968,36 @@ export class bcForgeClient {
   }
 
   /**
+   * Freeze an account so it can neither send nor receive tokens (Compliance/Admin-only).
+   *
+   * @param account - Stellar public key or contract address to freeze
+   * @param source  - Compliance or Admin keypair (or connected wallet adapter)
+   */
+  async freeze(account: string, source?: Keypair): Promise<TransactionResult> {
+    const signerAddress = this.getSignerAddress(source);
+    return this.invokeContract(
+      'freeze',
+      [addressToScVal(signerAddress), addressToScVal(account)],
+      source,
+    );
+  }
+
+  /**
+   * Unfreeze a previously frozen account (Compliance/Admin-only).
+   *
+   * @param account - Stellar public key or contract address to unfreeze
+   * @param source  - Compliance or Admin keypair (or connected wallet adapter)
+   */
+  async unfreeze(account: string, source?: Keypair): Promise<TransactionResult> {
+    const signerAddress = this.getSignerAddress(source);
+    return this.invokeContract(
+      'unfreeze',
+      [addressToScVal(signerAddress), addressToScVal(account)],
+      source,
+    );
+  }
+
+  /**
    * Pause all token operations. Admin or Pauser-only.
    *
    * @param source - Admin or Pauser keypair
