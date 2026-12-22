@@ -109,6 +109,31 @@ const allowance = await client.getAllowance('GOWNER...ADDR', 'GSPENDER...ADDR');
 console.log('Allowance:', allowance);
 ```
 
+## Updating and Locking Token Metadata
+
+The SDK can update the token name, symbol, or both. Omitted values are read
+from the contract so a partial update preserves the existing field. Updating
+metadata after it has been permanently locked returns a typed
+`TokenMetadataImmutableError`.
+
+```typescript
+const adminKeypair = Keypair.fromSecret('SXXX...SECRET');
+
+// Update only the name; the current symbol is preserved.
+await client.updateMetadata('New Token Name', undefined, adminKeypair);
+
+// Update both fields in one contract call.
+await client.updateMetadata('New Token Name', 'NEW', adminKeypair);
+
+// Check the lock state, then permanently lock metadata with a SuperAdmin.
+const locked = await client.isMetadataLocked();
+if (!locked) {
+  await client.lockMetadata(adminKeypair);
+}
+```
+
+Metadata locking is irreversible and requires the SuperAdmin role.
+
 ## Querying Contract Version
 
 ```typescript
