@@ -53,6 +53,7 @@ import {
   Account,
   xdr,
 } from '@stellar/stellar-sdk';
+import { RPCError, SimulationError, parseContractError } from './errors';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -157,9 +158,9 @@ function buildSimTx(
 }
 
 /**
- * Simulates a contract call and returns the i128 return value as a bigint,
- * or `null` if the simulation fails (e.g. the ledger is outside TTL or the
- * contract reverts).
+ * Simulates a contract call and returns the i128 return value as a bigint.
+ * Throws {@link RPCError}, {@link ContractError}, or {@link SimulationError}
+ * if the RPC call or contract simulation fails.
  */
 async function simulateI128(
   server: SorobanRpc.Server,
@@ -167,38 +168,53 @@ async function simulateI128(
   contract: Contract,
   method: string,
   ledger?: number,
-): Promise<bigint | null> {
+): Promise<bigint> {
+  const tx = buildSimTx(networkPassphrase, contract, method);
+
+  // Soroban RPC simulation evaluates against the latest ledger; the
+  // simulateTransaction API does not accept a historical ledger argument.
+  // `ledger` is retained in the signature for compatibility but not passed.
+  void ledger;
+  let simulated: any;
   try {
-    const tx = buildSimTx(networkPassphrase, contract, method);
-
-    // Soroban RPC simulation evaluates against the latest ledger; the
-    // simulateTransaction API does not accept a historical ledger argument.
-    // `ledger` is retained in the signature for compatibility but not passed.
-    void ledger;
-    const simulated: any = await server.simulateTransaction(tx);
-
-    if (simulated.error) return null;
-    if (!simulated.result) return null;
-
-    const retval = simulated.result.retval;
-
-    // total_assets / supply return i128 — extract as BigInt.
-    const i128 = retval.i128 ? retval.i128() : undefined;
-    if (i128) {
-      // XDR i128 is { hi: i64, lo: u64 }
-      const hi = BigInt(i128.hi().toString());
-      const lo = BigInt(i128.lo().toString());
-      return (hi << 64n) | lo;
+    simulated = await server.simulateTransaction(tx);
+  } catch (err) {
+    if (err instanceof SimulationError || err instanceof RPCError) {
+      throw err;
     }
-
-    // Fallback: try native i64 / u64 for smaller values.
-    const i64 = retval.i64 ? retval.i64() : undefined;
-    if (i64 !== undefined && i64 !== null) return BigInt(i64.toString());
-
-    return null;
-  } catch {
-    return null;
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new RPCError(`Failed to simulate ${method}: ${msg}`);
   }
+
+  if (simulated.error) {
+    const errorText = String(simulated.error);
+    const parsed = parseContractError(errorText, method);
+    if (parsed) {
+      throw parsed;
+    }
+    throw new SimulationError(`Simulation failed for ${method}: ${errorText}`, errorText);
+  }
+
+  if (!simulated.result || !simulated.result.retval) {
+    throw new SimulationError(`Simulation returned no result for ${method}`);
+  }
+
+  const retval = simulated.result.retval;
+
+  // total_assets / supply return i128 — extract as BigInt.
+  const i128 = retval.i128 ? retval.i128() : undefined;
+  if (i128) {
+    // XDR i128 is { hi: i64, lo: u64 }
+    const hi = BigInt(i128.hi().toString());
+    const lo = BigInt(i128.lo().toString());
+    return (hi << 64n) | lo;
+  }
+
+  // Fallback: try native i64 / u64 for smaller values.
+  const i64 = retval.i64 ? retval.i64() : undefined;
+  if (i64 !== undefined && i64 !== null) return BigInt(i64.toString());
+
+  throw new SimulationError(`Unexpected return value type for ${method}`);
 }
 
 /**
@@ -216,15 +232,12 @@ async function readSnapshot(
     simulateI128(server, networkPassphrase, contract, 'supply', ledgerSequence),
   ]);
 
-  const assets = totalAssets ?? 0n;
-  const shares = totalShares ?? 0n;
-
-  const sharePrice = shares > 0n ? Number(assets) / Number(shares) : null;
+  const sharePrice = totalShares > 0n ? Number(totalAssets) / Number(totalShares) : null;
 
   return {
     ledger: ledgerSequence,
-    totalAssets: assets,
-    totalShares: shares,
+    totalAssets,
+    totalShares,
     sharePrice,
   };
 }

@@ -58,6 +58,7 @@ import {
   timeWeightedYield,
   type ApySnapshot,
 } from './apy';
+import { ContractError, RPCError, SimulationError } from './errors';
 
 function snapshot(ledger: number, sharePrice: number | null): ApySnapshot {
   if (sharePrice === null) {
@@ -188,7 +189,7 @@ describe('calculateApy (#745)', () => {
       ).rejects.toThrow(RangeError);
     });
 
-    it('returns null when the historical snapshot simulation fails', async () => {
+    it('throws SimulationError when the historical snapshot simulation fails', async () => {
       // First two calls (historical) fail; next two calls (current) succeed.
       let call = 0;
       (mockSimulateTransaction as any).mockImplementation(async () => {
@@ -197,15 +198,70 @@ describe('calculateApy (#745)', () => {
         return makeSimSuccess(1_000_000n);
       });
 
-      const result = await calculateApy({
-        rpcUrl: MOCK_RPC_URL,
-        networkPassphrase: MOCK_PASSPHRASE,
-        contractId: MOCK_CONTRACT_ID,
-        lookbackLedgers: LOOKBACK,
+      await expect(
+        calculateApy({
+          rpcUrl: MOCK_RPC_URL,
+          networkPassphrase: MOCK_PASSPHRASE,
+          contractId: MOCK_CONTRACT_ID,
+          lookbackLedgers: LOOKBACK,
+        }),
+      ).rejects.toThrow(SimulationError);
+    });
+
+    it('throws RPCError when simulateTransaction rejects', async () => {
+      (mockSimulateTransaction as any).mockRejectedValue(new Error('network timeout'));
+
+      await expect(
+        calculateApy({
+          rpcUrl: MOCK_RPC_URL,
+          networkPassphrase: MOCK_PASSPHRASE,
+          contractId: MOCK_CONTRACT_ID,
+          lookbackLedgers: LOOKBACK,
+        }),
+      ).rejects.toThrow(RPCError);
+    });
+
+    it('throws SimulationError when simulation returns no result or unexpected retval', async () => {
+      (mockSimulateTransaction as any).mockResolvedValue({ result: undefined, error: undefined });
+
+      await expect(
+        calculateApy({
+          rpcUrl: MOCK_RPC_URL,
+          networkPassphrase: MOCK_PASSPHRASE,
+          contractId: MOCK_CONTRACT_ID,
+          lookbackLedgers: LOOKBACK,
+        }),
+      ).rejects.toThrow(SimulationError);
+
+      (mockSimulateTransaction as any).mockResolvedValue({
+        result: { retval: { i128: () => undefined, i64: () => undefined } },
+        error: undefined,
       });
 
-      // Historical sharePrice is null (supply fell back to 0n) → returns null.
-      expect(result).toBeNull();
+      await expect(
+        calculateApy({
+          rpcUrl: MOCK_RPC_URL,
+          networkPassphrase: MOCK_PASSPHRASE,
+          contractId: MOCK_CONTRACT_ID,
+          lookbackLedgers: LOOKBACK,
+        }),
+      ).rejects.toThrow(SimulationError);
+    });
+
+    it('throws parsed ContractError when simulation error contains a contract error code', async () => {
+      (mockSimulateTransaction as any).mockResolvedValue({
+        error: 'HostError: Error(Contract, #7)',
+        result: undefined,
+      });
+
+      await expect(
+        calculateApy({
+          rpcUrl: MOCK_RPC_URL,
+          networkPassphrase: MOCK_PASSPHRASE,
+          contractId: MOCK_CONTRACT_ID,
+          lookbackLedgers: LOOKBACK,
+        }),
+      ).rejects.toThrow(ContractError);
     });
   });
 });
