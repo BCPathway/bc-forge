@@ -31,6 +31,8 @@ import { createEstimateGasCommand } from "./commands/estimate-gas.js"
 import { createTtlCommand } from "./commands/ttl.js";
 import { createSignCommand } from "./commands/sign.js";
 import { createEventsCommand } from "./commands/events.js";
+import { createFeeCommand } from "./commands/fee.js";
+import { createBalanceCommand } from "./commands/balance.js";
 
 import { addNetworkOptions, attachNetworkResolution } from "./network.js";
 
@@ -100,7 +102,8 @@ export function buildProgram(): Command {
     .addCommand(createEventsCommand())
     .addCommand(createMetadataCommand())
     .addCommand(createAllowanceCommand())
-    .addCommand(createCompletionsCommand());
+    .addCommand(createFeeCommand())
+    .addCommand(createBalanceCommand());
 
 
   return program;

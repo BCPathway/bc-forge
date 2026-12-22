@@ -35,6 +35,8 @@ export class MockBcForgeClient {
   private accounts: Record<string, AccountState> = {};
   private roles: Record<string, Set<string>> = {};
   private totalSupply: bigint = 0n;
+  private maxSupply: bigint | null = null;
+  private frozenAccounts = new Set<string>();
   private name: string = 'MockToken';
   private symbol: string = 'MOCK';
   private decimals: number = 7;
@@ -90,6 +92,24 @@ export class MockBcForgeClient {
     return this.totalSupply;
   }
 
+  async getMaxSupply(): Promise<bigint | null> {
+    return this.maxSupply;
+  }
+
+  async setMaxSupply(maxSupply: bigint, _source?: unknown): Promise<TransactionResult> {
+    const I128_MAX = (1n << 127n) - 1n;
+    if (maxSupply < 0n) {
+      throw new Error('Max supply cannot be negative');
+    }
+    if (maxSupply > I128_MAX) {
+      throw new Error('Max supply exceeds maximum i128 value');
+    }
+    const failure = this.checkSimulatedFailures();
+    if (failure) return failure;
+    this.maxSupply = maxSupply === I128_MAX ? null : maxSupply;
+    return { success: true, hash: `mock-set-max-supply-${Date.now()}` };
+  }
+
   async getName(): Promise<string> {
     return this.name;
   }
@@ -112,6 +132,24 @@ export class MockBcForgeClient {
 
   async getAllowance(owner: string, spender: string): Promise<bigint> {
     return this.accounts[owner]?.allowances[spender] ?? 0n;
+  }
+
+  async isFrozen(account: string): Promise<boolean> {
+    return this.frozenAccounts.has(account);
+  }
+
+  async freeze(account: string, _source?: unknown): Promise<TransactionResult> {
+    const failure = this.checkSimulatedFailures();
+    if (failure) return failure;
+    this.frozenAccounts.add(account);
+    return { success: true, hash: `mock-freeze-${Date.now()}` };
+  }
+
+  async unfreeze(account: string, _source?: unknown): Promise<TransactionResult> {
+    const failure = this.checkSimulatedFailures();
+    if (failure) return failure;
+    this.frozenAccounts.delete(account);
+    return { success: true, hash: `mock-unfreeze-${Date.now()}` };
   }
 
   async getAdmin(): Promise<string> {

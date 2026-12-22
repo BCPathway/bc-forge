@@ -68,6 +68,7 @@ import {
   RPCError,
   SignerRequiredError,
   ContractError,
+  TokenFeeNotConfiguredError,
   parseContractError,
 } from './errors';
 
@@ -113,6 +114,18 @@ export interface BatchMintRecipient {
   to: string;
   /** Number of tokens to mint */
   amount: bigint;
+}
+
+/** Dynamic fee configuration matching the token contract's `FeeConfig` struct. */
+export interface FeeConfig {
+  /** Base fee amount charged per operation (in base units). */
+  baseFee: bigint;
+  /** Multiplier applied to the fee based on operation complexity (u32). */
+  complexityMultiplier: number;
+  /** Maximum fee cap (in base units). */
+  maxFee: bigint;
+  /** Whether fee charging is enabled. */
+  enabled: boolean;
 }
 
 /** Result of on-chain state verification after initialization */
@@ -376,13 +389,127 @@ export class bcForgeClient {
     maxSupply: bigint,
     source?: Keypair,
   ): Promise<TransactionResult> {
+    const I128_MAX = (1n << 127n) - 1n;
     if (maxSupply < 0n) {
       throw new Error('Max supply cannot be negative');
+    }
+    if (maxSupply > I128_MAX) {
+      throw new Error('Max supply exceeds maximum i128 value');
     }
     const signerAddress = this.getSignerAddress(source);
     return this.invokeContract(
       'set_max_supply',
       [addressToScVal(signerAddress), i128ToScVal(maxSupply)],
+      source,
+    );
+  }
+
+  /**
+   * Get the configured dynamic fee parameters, or `null` when fee configuration
+   * has not been set on the contract (`TokenFeeNotConfiguredError`).
+   */
+  async getFeeConfig(): Promise<FeeConfig | null> {
+    try {
+      const result = await this.queryContract('get_fee_config', []);
+      const native = scValToNative(result) as Record<string, unknown>;
+      const baseFee = native.base_fee ?? native.baseFee;
+      const complexityMultiplier = native.complexity_multiplier ?? native.complexityMultiplier;
+      const maxFee = native.max_fee ?? native.maxFee;
+      const enabled = native.enabled;
+      return {
+        baseFee: BigInt(baseFee as string | number | bigint),
+        complexityMultiplier: Number(complexityMultiplier),
+        maxFee: BigInt(maxFee as string | number | bigint),
+        enabled: Boolean(enabled),
+      };
+    } catch (error: unknown) {
+      if (error instanceof TokenFeeNotConfiguredError) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Set the token contract's dynamic fee configuration (Admin-only).
+   *
+   * @param config - Fee parameters (`baseFee`, `complexityMultiplier`, `maxFee`, `enabled`)
+   * @param source - Admin keypair (or connected wallet adapter)
+   */
+  async setFeeConfig(
+    config: FeeConfig,
+    source?: Keypair,
+  ): Promise<TransactionResult> {
+    if (config.baseFee < 0n) {
+      throw new Error('Base fee cannot be negative');
+    }
+    if (config.maxFee < 0n) {
+      throw new Error('Max fee cannot be negative');
+    }
+    if (
+      !Number.isInteger(config.complexityMultiplier) ||
+      config.complexityMultiplier < 0 ||
+      config.complexityMultiplier > 0xffffffff
+    ) {
+      throw new Error('Complexity multiplier must be an unsigned 32-bit integer');
+    }
+    const signerAddress = this.getSignerAddress(source);
+    // Soroban #[contracttype] struct fields are encoded as a map sorted alphabetically by field name.
+    const configScVal = xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol('base_fee'),
+        val: i128ToScVal(config.baseFee),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol('complexity_multiplier'),
+        val: u32ToScVal(config.complexityMultiplier),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol('enabled'),
+        val: xdr.ScVal.scvBool(Boolean(config.enabled)),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol('max_fee'),
+        val: i128ToScVal(config.maxFee),
+      }),
+    ]);
+    return this.invokeContract(
+      'set_fee_config',
+      [addressToScVal(signerAddress), configScVal],
+      source,
+    );
+  }
+
+  /**
+   * Get the configured fee treasury address, or `null` when no treasury
+   * has been configured on the contract (`TokenFeeNotConfiguredError`).
+   */
+  async getTreasury(): Promise<string | null> {
+    try {
+      const result = await this.queryContract('get_treasury', []);
+      return scValToNative(result) as string;
+    } catch (error: unknown) {
+      if (error instanceof TokenFeeNotConfiguredError) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Set the treasury address that receives collected fees (Admin-only).
+   *
+   * @param treasury - Stellar public key (`G...`) or Soroban contract ID (`C...`)
+   * @param source   - Admin keypair (or connected wallet adapter)
+   */
+  async setTreasury(
+    treasury: string,
+    source?: Keypair,
+  ): Promise<TransactionResult> {
+    const signerAddress = this.getSignerAddress(source);
+    return this.invokeContract(
+      'set_treasury',
+      [addressToScVal(signerAddress), addressToScVal(treasury)],
       source,
     );
   }
@@ -838,6 +965,36 @@ export class bcForgeClient {
   async isFrozen(account: string): Promise<boolean> {
     const result = await this.queryContract('is_frozen', [addressToScVal(account)]);
     return Boolean(scValToNative(result));
+  }
+
+  /**
+   * Freeze an account so it can neither send nor receive tokens (Compliance/Admin-only).
+   *
+   * @param account - Stellar public key or contract address to freeze
+   * @param source  - Compliance or Admin keypair (or connected wallet adapter)
+   */
+  async freeze(account: string, source?: Keypair): Promise<TransactionResult> {
+    const signerAddress = this.getSignerAddress(source);
+    return this.invokeContract(
+      'freeze',
+      [addressToScVal(signerAddress), addressToScVal(account)],
+      source,
+    );
+  }
+
+  /**
+   * Unfreeze a previously frozen account (Compliance/Admin-only).
+   *
+   * @param account - Stellar public key or contract address to unfreeze
+   * @param source  - Compliance or Admin keypair (or connected wallet adapter)
+   */
+  async unfreeze(account: string, source?: Keypair): Promise<TransactionResult> {
+    const signerAddress = this.getSignerAddress(source);
+    return this.invokeContract(
+      'unfreeze',
+      [addressToScVal(signerAddress), addressToScVal(account)],
+      source,
+    );
   }
 
   /**
