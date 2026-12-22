@@ -22,6 +22,22 @@ import { resolveSourceSecret } from "../utils/config.js";
 /** Default delay between passes in --watch mode (#940). */
 export const DEFAULT_WATCH_INTERVAL_MS = 15000;
 
+function validateWatchInterval(intervalMs: number): void {
+  if (
+    !Number.isFinite(intervalMs) ||
+    !Number.isInteger(intervalMs) ||
+    intervalMs <= 0
+  ) {
+    throw new RangeError("--interval must be a positive finite integer");
+  }
+}
+
+function parseWatchInterval(value: string): number {
+  const intervalMs = Number(value);
+  validateWatchInterval(intervalMs);
+  return intervalMs;
+}
+
 function describeSubmitOutcome(outcome: PrepareSignSubmitResult): string {
   switch (outcome.outcome) {
     case "simulation_failed":
@@ -98,6 +114,9 @@ export function createSmokeTestCommand(): Command {
 
   cmd.action(async (opts, command) => {
     try {
+      const intervalMs = opts.watch
+        ? parseWatchInterval(opts.interval)
+        : DEFAULT_WATCH_INTERVAL_MS;
       const contractId = resolveContractIdOption(command, opts.contractId);
       const accounts = loadAccounts();
       const resolved = {
@@ -110,7 +129,7 @@ export function createSmokeTestCommand(): Command {
       };
       if (opts.watch) {
         await watchSmokeTest({
-          intervalMs: Number(opts.interval) || DEFAULT_WATCH_INTERVAL_MS,
+          intervalMs,
           once: () => runSmokeTest(resolved),
           onResult: (result, iteration) => {
             if (opts.json) {
@@ -335,6 +354,8 @@ export interface WatchLoopOptions {
  * Every pass — success or failure — is reported before continuing.
  */
 export async function watchSmokeTest(options: WatchLoopOptions): Promise<void> {
+  validateWatchInterval(options.intervalMs);
+
   const sleep =
     options.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));

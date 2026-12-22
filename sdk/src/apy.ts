@@ -66,6 +66,9 @@ const LEDGERS_PER_YEAR = (365.25 * 24 * 3600) / LEDGER_CLOSE_TIME_S;
 /** Default look-back window: ~1 day of ledgers at 5 s/ledger. */
 const DEFAULT_LOOKBACK_LEDGERS = Math.round((24 * 3600) / LEDGER_CLOSE_TIME_S); // ≈ 17 280
 
+/** Preserve i128 ratio precision before converting the share price to number. */
+const SHARE_PRICE_SCALE = 10n ** 40n;
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface ApyOptions {
@@ -232,7 +235,10 @@ async function readSnapshot(
     simulateI128(server, networkPassphrase, contract, 'supply', ledgerSequence),
   ]);
 
-  const sharePrice = totalShares > 0n ? Number(totalAssets) / Number(totalShares) : null;
+  const sharePrice =
+    totalShares > 0n
+      ? Number((totalAssets * SHARE_PRICE_SCALE) / totalShares) / Number(SHARE_PRICE_SCALE)
+      : null;
 
   return {
     ledger: ledgerSequence,
