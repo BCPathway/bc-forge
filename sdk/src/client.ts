@@ -457,6 +457,47 @@ export class bcForgeClient {
     return scValToNative(result) as boolean;
   }
 
+  /**
+   * Update the token name and/or symbol. Omitted fields retain their current
+   * on-chain values. The combined contract entrypoint enforces the permanent
+   * metadata lock and the caller's Admin authorization.
+   *
+   * @param name   - Optional replacement token name
+   * @param symbol - Optional replacement token symbol
+   * @param source - Admin keypair (or connected WalletAdapter)
+   * @throws {RangeError} when neither name nor symbol is provided
+   */
+  async updateMetadata(
+    name?: string,
+    symbol?: string,
+    source?: Keypair,
+  ): Promise<TransactionResult> {
+    if (name === undefined && symbol === undefined) {
+      throw new RangeError('At least one of name or symbol must be provided');
+    }
+
+    const signerAddress = this.getSignerAddress(source);
+    const nextName = name === undefined ? await this.getName() : name;
+    const nextSymbol = symbol === undefined ? await this.getSymbol() : symbol;
+
+    return this.invokeContract(
+      'update_metadata',
+      [addressToScVal(signerAddress), stringToScVal(nextName), stringToScVal(nextSymbol)],
+      source,
+    );
+  }
+
+  /**
+   * Permanently lock the token name and symbol. This operation is
+   * irreversible and requires a SuperAdmin signer.
+   *
+   * @param source - SuperAdmin keypair (or connected WalletAdapter)
+   */
+  async lockMetadata(source?: Keypair): Promise<TransactionResult> {
+    const signerAddress = this.getSignerAddress(source);
+    return this.invokeContract('lock_metadata', [addressToScVal(signerAddress)], source);
+  }
+
   // ─── Initialization Verification ──────────────────────────────────────────
 
   /**
