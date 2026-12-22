@@ -45,6 +45,8 @@ import {
   Account,
 } from '@stellar/stellar-sdk';
 import type { WalletAdapter } from './walletAdapter';
+import type { FeeConfig, FeeExemption } from './generated/src';
+export type { FeeConfig, FeeExemption } from './generated/src';
 
 import {
   buildInvokeTransaction,
@@ -67,6 +69,7 @@ import {
   SimulationError,
   RPCError,
   SignerRequiredError,
+  TokenFeeNotConfiguredError,
   ContractError,
   parseContractError,
 } from './errors';
@@ -383,6 +386,73 @@ export class bcForgeClient {
     return this.invokeContract(
       'set_max_supply',
       [addressToScVal(signerAddress), i128ToScVal(maxSupply)],
+      source,
+    );
+  }
+
+  /**
+   * Read the current fee configuration.
+   *
+   * Returns null when the contract has not been configured with fees yet.
+   * Other contract and RPC errors are propagated as their typed SDK errors.
+   */
+  async getFeeConfig(): Promise<FeeConfig | null> {
+    try {
+      const result = await this.queryContract('get_fee_config', []);
+      return scValToNative(result) as FeeConfig;
+    } catch (error) {
+      if (error instanceof TokenFeeNotConfiguredError) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Configure token fees. The contract enforces Admin authorization and its
+   * configured privilege-action timelock; contract errors are propagated.
+   *
+   * @param config - Generated fee configuration (amounts are exact i128 bigints)
+   * @param source - Admin keypair (or connected WalletAdapter)
+   */
+  async setFeeConfig(config: FeeConfig, source?: Keypair): Promise<TransactionResult> {
+    const signerAddress = this.getSignerAddress(source);
+    const configScVal = nativeToScVal(config, {
+      type: {
+        base_fee: ['symbol', 'i128'],
+        complexity_multiplier: ['symbol', 'u32'],
+        enabled: ['symbol', 'bool'],
+        max_fee: ['symbol', 'i128'],
+      },
+    });
+    return this.invokeContract(
+      'set_fee_config',
+      [addressToScVal(signerAddress), configScVal],
+      source,
+    );
+  }
+
+  /**
+   * Set a fee exemption for a specific address. Requires an Admin signer.
+   *
+   * @param address - Address that should receive the exemption
+   * @param exemption - Generated exemption value (0 = all, 1 = transfers, 2 = mint)
+   * @param source - Admin keypair (or connected WalletAdapter)
+   */
+  async setFeeExemption(
+    address: string,
+    exemption: FeeExemption,
+    source?: Keypair,
+  ): Promise<TransactionResult> {
+    const signerAddress = this.getSignerAddress(source);
+    const exemptionScVal = nativeToScVal(exemption, {
+      type: {
+        exemption_type: ['symbol', 'u32'],
+      },
+    });
+    return this.invokeContract(
+      'set_fee_exemption',
+      [addressToScVal(signerAddress), addressToScVal(address), exemptionScVal],
       source,
     );
   }
