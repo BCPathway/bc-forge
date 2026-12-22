@@ -447,6 +447,7 @@ await client.unpause(adminKeypair);
 | `getSymbol()` | `string` | Token symbol |
 | `getDecimals()` | `number` | Decimal places |
 | `getAllowance(owner, spender)` | `bigint` | Spending allowance |
+| `getFeeConfig()` | `FeeConfig | null` | Current fee configuration, or `null` when fees are not configured |
 | `getVersion()` | `string` | Contract version |
 | `getBalances(addresses[], batchSize)` | `bigint[]` | Batch query multiple balances |
 | `getEvents(startLedger?)` | `any[]` | Get contract events |
@@ -485,6 +486,8 @@ When a `walletAdapter` is configured and connected, write methods may be invoked
 | `pause(source)` | Pause contract (admin-only) |
 | `unpause(source)` | Unpause contract (admin-only) |
 | `setAdminPool(pool[], threshold, source)` | Configure multi-sig admin pool |
+| `setFeeConfig(config, source)` | Configure token fees (subject to contract authorization and timelock rules) |
+| `setFeeExemption(address, exemption, source)` | Set an address-specific fee exemption |
 | `upgrade(newWasmHash, source)` | Upgrade contract WASM (admin-only) |
 | `proposeAction(admin, action, description, source)` | Propose multi-sig action |
 | `approveProposal(admin, proposalId, source)` | Approve a proposal |
@@ -498,6 +501,31 @@ When a `walletAdapter` is configured and connected, write methods may be invoked
 | `initRbac(superAdmin, source)` | `init_rbac` step: migrate_admin + grant initial SuperAdmin |
 | `grantSuperAdmin(address, source)` | Grant the SuperAdmin role |
 | `revokeSuperAdmin(address, source)` | Revoke the SuperAdmin role |
+
+### Fee Configuration and Exemptions (#1652)
+
+The handwritten `bcForgeClient` exposes typed fee configuration methods using the generated `FeeConfig` and `FeeExemption` contract types:
+
+```typescript
+import { bcForgeClient, type FeeConfig, type FeeExemption } from '@bc-forge/sdk';
+
+const feeConfig: FeeConfig = {
+  base_fee: 100n,
+  complexity_multiplier: 2,
+  max_fee: 1_000n,
+  enabled: true,
+};
+
+// Returns null when no fee configuration has been set.
+const currentConfig = await client.getFeeConfig();
+
+await client.setFeeConfig(feeConfig, adminKeypair);
+
+const exemption: FeeExemption = { exemption_type: 0 }; // 0 = all operations
+await client.setFeeExemption('GADDRESS...', exemption, adminKeypair);
+```
+
+`base_fee` and `max_fee` are exact `bigint` amounts; `complexity_multiplier` and `exemption_type` are `number` values. Exemption types are `0` for all operations, `1` for transfers, and `2` for minting. `getFeeConfig()` returns `null` only for the contract's fee-not-configured error; other contract and RPC errors remain visible as typed SDK errors. The contract also applies its Admin authorization and fee-configuration timelock rules to `setFeeConfig()`.
 
 ### Offline Transaction Builders
 
