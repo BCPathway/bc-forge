@@ -67,14 +67,14 @@ CI fails the build if this file does not match (`scripts/generate_event_referenc
 | `token` | `withdraw_locked` | waived | Not yet indexed; tracked as backlog (no indexer table for this event) |
 | `token` | `xfer` | indexed |  |
 | `token` | `xfer_frm` | indexed |  |
-| `vesting` | `miles_can` | waived | Not yet indexed; tracked as backlog (no indexer table for this event) |
-| `vesting` | `miles_set` | waived | Not yet indexed; tracked as backlog (no indexer table for this event) |
+| `vesting` | `miles_can` | indexed |  |
+| `vesting` | `miles_set` | indexed |  |
 | `vesting` | `rescue` | waived | Not yet indexed; tracked as backlog (no indexer table for this event) |
-| `vesting` | `v_create` | waived | Not yet indexed; tracked as backlog (no indexer table for this event) |
+| `vesting` | `v_create` | indexed |  |
 | `vesting` | `v_rel` | indexed |  |
-| `vesting` | `v_revoke` | waived | Not yet indexed; tracked as backlog (no indexer table for this event) |
-| `vesting` | `v_topup` | waived | Not yet indexed; tracked as backlog (no indexer table for this event) |
-| `vesting` | `v_trans` | waived | Not yet indexed; tracked as backlog (no indexer table for this event) |
+| `vesting` | `v_revoke` | indexed |  |
+| `vesting` | `v_topup` | indexed |  |
+| `vesting` | `v_trans` | indexed |  |
 | `wrapper` | `approve` | waived | Not yet indexed; tracked as backlog (no indexer table for this event) |
 | `wrapper` | `burn` | indexed |  |
 | `wrapper` | `c_cfg` | waived | Not yet indexed; tracked as backlog (no indexer table for this event) |

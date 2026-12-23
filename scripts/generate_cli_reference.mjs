@@ -42,7 +42,9 @@ function renderOption(option) {
   const flags = option.flags;
   const description = option.description || "";
   const defaultValue =
-    option.defaultValue !== undefined ? `\`${JSON.stringify(option.defaultValue)}\`` : "";
+    option.defaultValue !== undefined
+      ? `\`${typeof option.defaultValue === "bigint" ? option.defaultValue.toString() : JSON.stringify(option.defaultValue)}\``
+      : "";
   const required = option.mandatory ? "yes" : "no";
   return `| \`${flags}\` | ${description} | ${required} | ${defaultValue} |`;
 }
