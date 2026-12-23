@@ -424,6 +424,11 @@ await client.withdrawLocked(userKeypair.publicKey(), userKeypair);
 console.log('Locked tokens withdrawn');
 ```
 
+The generated token client exposes `get_lockup({ user })` for unsigned
+simulation of a holder's lock status. It returns the amount and Unix unlock
+timestamp, or no lock after the holder calls `withdraw_locked`. Reaching
+the timestamp makes the lock withdrawable; it does not clear it automatically.
+
 ## Admin Operations
 
 ```typescript
