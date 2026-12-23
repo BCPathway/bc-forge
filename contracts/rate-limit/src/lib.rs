@@ -104,16 +104,30 @@ impl BcForgeRateLimit {
             .set(&DataKey::GlobalCount(operation_type.clone()), state);
     }
 
-    fn save_address_state(env: &Env, address: &Address, operation_type: &String, state: &RateLimitState) {
+    fn save_address_state(
+        env: &Env,
+        address: &Address,
+        operation_type: &String,
+        state: &RateLimitState,
+    ) {
         let key = DataKey::AddressCount(address.clone(), operation_type.clone());
         env.storage().persistent().set(&key, state);
-        env.storage().persistent().extend_ttl(&key, 100_000, 200_000);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, 100_000, 200_000);
     }
 
-    fn save_address_config(env: &Env, address: &Address, operation_type: &String, config: &RateLimitConfig) {
+    fn save_address_config(
+        env: &Env,
+        address: &Address,
+        operation_type: &String,
+        config: &RateLimitConfig,
+    ) {
         let key = DataKey::AddressRateLimit(address.clone(), operation_type.clone());
         env.storage().persistent().set(&key, config);
-        env.storage().persistent().extend_ttl(&key, 100_000, 200_000);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, 100_000, 200_000);
     }
 
     /// Check if the operation is allowed based on rate limits.
@@ -157,15 +171,33 @@ impl BcForgeRateLimit {
             }
         }
 
-        if let (Some(_config), Some(state)) = (global_config.as_ref(), global_state.as_mut()) {
-            state.count = state.count.saturating_add(1);
+        let next_global_count = if let Some(state) = global_state.as_ref() {
+            match state.count.checked_add(1) {
+                Some(next) => Some(next),
+                None => return false,
+            }
+        } else {
+            None
+        };
+
+        let next_address_count = if let Some(state) = address_state.as_ref() {
+            match state.count.checked_add(1) {
+                Some(next) => Some(next),
+                None => return false,
+            }
+        } else {
+            None
+        };
+
+        if let (Some(next_count), Some(state)) = (next_global_count, global_state.as_mut()) {
+            state.count = next_count;
             Self::save_global_state(env, operation_type, state);
         }
 
-        if let (Some(addr), Some(_config), Some(state)) =
-            (address, address_config.as_ref(), address_state.as_mut())
+        if let (Some(addr), Some(next_count), Some(state)) =
+            (address, next_address_count, address_state.as_mut())
         {
-            state.count = state.count.saturating_add(1);
+            state.count = next_count;
             Self::save_address_state(env, addr, operation_type, state);
         }
 
@@ -258,7 +290,7 @@ impl BcForgeRateLimit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soroban_sdk::testutils::Address as _;
+    use soroban_sdk::testutils::{Address as _, Ledger as _};
     use soroban_sdk::{contract, contractimpl};
 
     #[contract]
@@ -423,5 +455,62 @@ mod tests {
         assert!(client.check_rate_limit(&None, &op, &1));
         assert!(client.check_rate_limit(&None, &op, &1));
         assert!(!client.check_rate_limit(&None, &op, &1));
+    }
+
+    #[test]
+    fn test_counter_increment_at_u64_max_denies_without_panicking() {
+        let (env, admin_addr, rate_limit_contract_id) = setup();
+        let client = RateLimitContractClient::new(&env, &rate_limit_contract_id);
+
+        let op = soroban_sdk::String::from_str(&env, "mint");
+        client.set_global_rate_limit(&admin_addr, &op, &u64::MAX, &60);
+
+        env.ledger().set_timestamp(1000);
+        // Seed global state at u64::MAX within the active window.
+        env.as_contract(&rate_limit_contract_id, || {
+            BcForgeRateLimit::save_global_state(
+                &env,
+                &op,
+                &RateLimitState {
+                    count: u64::MAX,
+                    last_reset: 1000,
+                },
+            );
+        });
+
+        // Must deny gracefully without panicking on overflow.
+        assert!(!client.check_rate_limit(&None, &op, &1));
+
+        // Seed at u64::MAX - 1: one more request succeeds and saturates at u64::MAX,
+        // and the subsequent request is denied without panicking.
+        env.as_contract(&rate_limit_contract_id, || {
+            BcForgeRateLimit::save_global_state(
+                &env,
+                &op,
+                &RateLimitState {
+                    count: u64::MAX - 1,
+                    last_reset: 1000,
+                },
+            );
+        });
+        assert!(client.check_rate_limit(&None, &op, &1));
+        assert!(!client.check_rate_limit(&None, &op, &1));
+
+        // Per-address counter seeded at u64::MAX also denies without panicking.
+        let addr = Address::generate(&env);
+        let transfer_op = soroban_sdk::String::from_str(&env, "transfer");
+        client.set_address_rate_limit(&admin_addr, &addr, &transfer_op, &u64::MAX, &60);
+        env.as_contract(&rate_limit_contract_id, || {
+            BcForgeRateLimit::save_address_state(
+                &env,
+                &addr,
+                &transfer_op,
+                &RateLimitState {
+                    count: u64::MAX,
+                    last_reset: 1000,
+                },
+            );
+        });
+        assert!(!client.check_rate_limit(&Some(addr), &transfer_op, &1));
     }
 }
