@@ -108,18 +108,32 @@ unwrap scale amounts deterministically. Both flows:
 The wrapper implements SEP-41, so clients can treat the wrapped asset like any
 other Stellar token after wrapping.
 
-## Upgrade and security boundaries
+## RBAC integration summary
 
-- Contract WASM upgrades require `SuperAdmin` (the configured `Admin` implicitly
-  satisfies every role).
-- Minting requires `Minter`; emergency lifecycle operations are admin-authorized.
-- Role checks always pair stored membership with `Address::require_auth`.
+The shared admin crate defines role semantics. Each deployable contract uses its
+own Soroban storage, so assigning a role on the token does not assign that role
+on the wrapper. An active `Admin` role satisfies all role checks; assign narrower
+roles to operators who only need to mint (`Minter`), pause (`Pauser`), or perform
+token compliance operations (`Compliance`). Upgrade paths that require
+`SuperAdmin` still enforce their separate proposal, quorum, and timelock rules.
+
+On the token, use `has_role` to check effective privileges and `grant_role` or
+`revoke_role` to manage assignments. A role query is not proof of authorization:
+privileged operations that use role guards also require the acting address to
+authorize the invocation. Granting the same active direct assignment again
+returns `RoleAlreadyGranted` (22). The zero address cannot hold a role.
+
+Role assignments use a persistent per-address bitmask, with separate records for
+time-limited assignments and a read fallback for legacy records. Preserve the
+role variants, storage keys, and numeric errors when upgrading contracts. See the
+[admin API reference](../contracts/admin/src/lib.rs) for NatSpec details and the
+[upgrade guide](UPGRADE_GUIDE.md) for migration and governance.
+
+## Other security boundaries
+
 - Token and wrapper external-call paths use reentrancy locks.
 - Arithmetic and input checks must complete before state mutation or external
   transfer wherever the flow permits.
-
-Role definitions and governance details live in
-[`contracts/admin/src/lib.rs`](../contracts/admin/src/lib.rs).
 
 ## Compatibility rules
 
