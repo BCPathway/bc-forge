@@ -2036,13 +2036,29 @@ fn test_scoped_pause_requires_pauser_or_admin() {
 
 #[test]
 fn test_token_storage_diagnostics_views() {
+    use bc_forge_ttl::{INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD};
+
     let env = Env::default();
     env.mock_all_auths();
-    let (client, _admin) = setup(&env);
+    let (client, admin) = setup(&env);
 
     let info = client.get_storage_info();
     assert_eq!(info.instance_ttl, client.get_instance_ttl());
     assert_eq!(info.instance_keys, client.get_storage_key_counts());
-    assert!(info.instance_ttl > 0);
-    assert!(info.instance_keys > 0);
+    assert_eq!(info.instance_ttl, INSTANCE_BUMP_AMOUNT);
+    assert_eq!(info.instance_keys, 5);
+
+    let start = env.ledger().sequence();
+    env.ledger().set_sequence_number(start + 10);
+    assert_eq!(
+        client.get_storage_info().instance_ttl,
+        INSTANCE_BUMP_AMOUNT - 10
+    );
+
+    env.ledger()
+        .set_sequence_number(start + INSTANCE_BUMP_AMOUNT - INSTANCE_LIFETIME_THRESHOLD);
+    client.set_treasury(&admin, &admin);
+    let refreshed = client.get_storage_info();
+    assert_eq!(refreshed.instance_keys, 6);
+    assert_eq!(refreshed.instance_ttl, INSTANCE_BUMP_AMOUNT);
 }
