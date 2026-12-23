@@ -9,9 +9,11 @@
  * inferred.
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { cssVariablesFor, highContrast } from "../theme";
 import {
   DEFAULT_THEME_STORAGE_KEY,
   ThemeProvider,
+  ThemeSelect,
   createThemeScript,
   readStoredTheme,
   resolveTheme,
@@ -99,7 +101,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (originalMatchMedia) window.matchMedia = originalMatchMedia;
+  window.matchMedia = originalMatchMedia;
   Object.defineProperty(window, "localStorage", {
     configurable: true,
     writable: true,
@@ -140,6 +142,49 @@ describe("storage helpers", () => {
 });
 
 describe("ThemeProvider", () => {
+  it("offers a labelled native setting, persists high contrast, and returns to live system detection", () => {
+    const media = installMatchMedia(true);
+    const renderSettings = () =>
+      render(
+        <ThemeProvider>
+          <ThemeSelect />
+          <Probe />
+        </ThemeProvider>,
+      );
+    const first = renderSettings();
+    const root = document.documentElement;
+    const select = screen.getByRole("combobox", { name: "Color theme" });
+    expect(select).toHaveValue("system");
+    select.focus();
+    expect(select).toHaveFocus();
+    expect(root).toHaveAttribute("data-theme", "dark");
+
+    fireEvent.change(select, { target: { value: "high-contrast" } });
+    expect(
+      screen.getByRole("option", { name: "High contrast", selected: true }),
+    ).toBeInTheDocument();
+    expect(root).toHaveAttribute("data-theme", "high-contrast");
+    expect(root).not.toHaveClass("dark");
+    expect(root.style.colorScheme).toBe("light");
+    expect(root.style.getPropertyValue("--bc-text")).toBe(highContrast.text);
+    expect(localStorage.getItem(DEFAULT_THEME_STORAGE_KEY)).toBe(
+      "high-contrast",
+    );
+
+    act(() => media.set(false));
+    expect(root).toHaveAttribute("data-theme", "high-contrast");
+    first.unmount();
+    expect(root.style.getPropertyValue("--bc-text")).toBe("");
+
+    renderSettings();
+    const remounted = screen.getByRole("combobox", { name: "Color theme" });
+    expect(remounted).toHaveValue("high-contrast");
+    fireEvent.change(remounted, { target: { value: "system" } });
+    expect(root).toHaveAttribute("data-theme", "light");
+    act(() => media.set(true));
+    expect(root).toHaveAttribute("data-theme", "dark");
+  });
+
   it('resolves "system" from prefers-color-scheme and follows later changes', () => {
     const media = installMatchMedia(true);
     render(
@@ -402,12 +447,74 @@ describe("createThemeScript", () => {
     expect(document.documentElement.style.colorScheme).toBe("dark");
   });
 
+  it("applies stored high contrast before hydration without enabling dark browser controls", () => {
+    installMatchMedia(true);
+    window.localStorage.setItem("widget-theme", "high-contrast");
+    document.documentElement.classList.add("dark");
+    runSnippet(createThemeScript({ storageKey: "widget-theme" }));
+
+    expect(document.documentElement).toHaveAttribute(
+      "data-theme",
+      "high-contrast",
+    );
+    expect(document.documentElement).not.toHaveClass("dark");
+    expect(document.documentElement.style.colorScheme).toBe("light");
+  });
+
   it("falls back to light when storage holds an unusable value", () => {
     window.localStorage.setItem(DEFAULT_THEME_STORAGE_KEY, "not-a-theme");
     runSnippet(createThemeScript());
 
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
     expect(document.documentElement).not.toHaveClass("dark");
+  });
+
+  describe("high-contrast design tokens", () => {
+    function luminance(hex: string): number {
+      expect(hex).toMatch(/^#[\da-f]{6}$/i);
+      const linearChannel = (offset: number) => {
+        const srgb = parseInt(hex.slice(offset, offset + 2), 16) / 255;
+        return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+      };
+      return (
+        0.2126 * linearChannel(1) +
+        0.7152 * linearChannel(3) +
+        0.0722 * linearChannel(5)
+      );
+    }
+
+    it("exceeds 7:1 for text, accents, boundaries and focus against its surfaces", () => {
+      const variables = cssVariablesFor("high-contrast");
+      const value = (token: keyof typeof highContrast) =>
+        variables[`--bc-${token}`] ?? "";
+      const surfaces = [
+        "surface",
+        "surface-elevated",
+        "surface-overlay",
+        "surface-glass",
+        "background-canvas",
+        "brand-primary-subtle",
+      ] as const;
+      const foregrounds = [
+        "text",
+        "text-muted",
+        "brand-primary",
+        "brand-primary-hover",
+        "stellar-blue",
+        "stellar-blue-deep",
+        "border",
+        "surface-glass-border",
+        "focus-ring",
+      ] as const;
+      for (const surface of surfaces) {
+        for (const foreground of foregrounds) {
+          const levels = [luminance(value(surface)), luminance(value(foreground))];
+          expect(
+            (Math.max(...levels) + 0.05) / (Math.min(...levels) + 0.05),
+          ).toBeGreaterThan(7);
+        }
+      }
+    });
   });
 
   it("does not throw when localStorage is unavailable", () => {
