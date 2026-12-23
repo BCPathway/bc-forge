@@ -1979,6 +1979,28 @@ impl BcForgeToken {
         admin::approve_proposal(&env, admin, proposal_id);
     }
 
+    /// Withdraws the caller's approval from a legacy multisig proposal.
+    pub fn revoke_vote(
+        env: Env,
+        voter: Address,
+        proposal_id: u64,
+    ) -> Result<(), admin::AdminError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env).expect("token must be initialized");
+        admin::revoke_legacy_vote(&env, voter, proposal_id)
+    }
+
+    /// Withdraws the caller's approval from a WASM upgrade proposal.
+    pub fn revoke_upgrade_vote(
+        env: Env,
+        voter: Address,
+        proposal_id: u64,
+    ) -> Result<(), admin::AdminError> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::ensure_initialized(&env).expect("token must be initialized");
+        admin::revoke_vote(&env, voter, proposal_id)
+    }
+
     /// Returns whether a governance proposal has met its approval quorum.
     pub fn is_proposal_ready(env: Env, proposal_id: u64) -> bool {
         Self::ensure_initialized(&env).expect("token must be initialized");

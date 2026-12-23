@@ -633,6 +633,40 @@ pub fn is_proposal_ready(env: &Env, proposal_id: u64) -> bool {
     proposal.approvals.len() >= get_threshold(env)
 }
 
+/// Withdraws the signer's own vote from a live legacy proposal.
+pub fn revoke_legacy_vote(env: &Env, voter: Address, proposal_id: u64) -> Result<(), AdminError> {
+    let _reentrancy_guard = reentrancy_guard::enter(env);
+    voter.require_auth();
+    let key = AdminKey::Proposal(proposal_id);
+    let mut proposal: Proposal = env
+        .storage()
+        .instance()
+        .get(&key)
+        .ok_or(AdminError::ProposalNotFound)?;
+    if proposal.executed {
+        return Err(AdminError::ProposalAlreadyExecuted);
+    }
+    if proposal.cancelled {
+        return Err(AdminError::ProposalCancelled);
+    }
+    if _proposal_expired(env, &proposal) {
+        return Err(AdminError::ProposalExpired);
+    }
+    let index = proposal
+        .approvals
+        .first_index_of(&voter)
+        .ok_or(AdminError::VoteNotFound)?;
+    proposal.approvals.remove(index);
+    if proposal.approvals.len() < get_threshold(env) {
+        env.storage()
+            .instance()
+            .remove(&AdminKey::ProposalTimelock(proposal_id));
+    }
+    env.storage().instance().set(&key, &proposal);
+    extend_instance_ttl(env);
+    Ok(())
+}
+
 /// Marks a governance proposal as executed.
 ///
 /// @notice Sets the `executed` flag on `proposal_id` to true.
@@ -1128,6 +1162,43 @@ pub fn approve_upgrade(env: &Env, voter: Address, proposal_id: u64) -> Result<()
 
     env.storage().persistent().set(&key, &proposal);
     extend_storage_ttl_for_key(env, &key);
+    Ok(())
+}
+
+/// Withdraws the signer's own vote from an unexecuted WASM upgrade proposal.
+pub fn revoke_vote(env: &Env, voter: Address, proposal_id: u64) -> Result<(), AdminError> {
+    let _reentrancy_guard = reentrancy_guard::enter(env);
+    voter.require_auth();
+    let key = AdminKey::UpgradeProposal(proposal_id);
+    let mut proposal: UpgradeProposal = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .ok_or(AdminError::UpgradeProposalNotFound)?;
+    let voting_closed = env.ledger().timestamp() >= proposal.expires_at;
+    match proposal.status {
+        ProposalStatus::Executed => return Err(AdminError::ProposalAlreadyExecuted),
+        ProposalStatus::Cancelled => return Err(AdminError::ProposalCancelled),
+        ProposalStatus::Expired => return Err(AdminError::ProposalExpired),
+        ProposalStatus::Pending if voting_closed => return Err(AdminError::ProposalExpired),
+        ProposalStatus::Pending | ProposalStatus::Approved => {}
+    }
+
+    proposal
+        .votes
+        .remove(voter)
+        .ok_or(AdminError::VoteNotFound)?;
+    if require_upgrade_quorum_met(&proposal).is_err() {
+        proposal.status = if voting_closed {
+            ProposalStatus::Expired
+        } else {
+            ProposalStatus::Pending
+        };
+        proposal.timelock_expires_at = None;
+    }
+    env.storage().persistent().set(&key, &proposal);
+    extend_storage_ttl_for_key(env, &key);
+    extend_instance_ttl(env);
     Ok(())
 }
 
