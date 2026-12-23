@@ -194,6 +194,8 @@ pub enum WrapperError {
     /// NOTE: this variant previously used code `20`; it was moved to `21` so
     /// that `SlippageExceeded` could occupy the code reserved by issue #1468.
     ShareTokenProtected = 21,
+    /// An existing queued withdrawal must be claimed before starting another.
+    WithdrawalAlreadyQueued = 22,
 }
 
 // ─── Contract ────────────────────────────────────────────────────────────────
@@ -1380,6 +1382,7 @@ impl WrapperContract {
     ///
     /// When cooldown mode is ON, records a queued withdrawal and defers token transfer
     /// until [`claim_withdrawal`] is called at or after the release ledger.
+    /// A positive withdrawal with an outstanding request returns `WithdrawalAlreadyQueued`.
     ///
     /// # Security
     /// Protected by a reentrancy guard.
@@ -1401,7 +1404,7 @@ impl WrapperContract {
         }
 
         if Self::read_queued_withdrawal(&env, &caller).is_some() {
-            return Err(WrapperError::CooldownNotMet);
+            return Err(WrapperError::WithdrawalAlreadyQueued);
         }
 
         // #730 – enforce the deposit time lockup: revert while the caller's

@@ -119,6 +119,8 @@ pub enum VaultError {
     EmergencyCapExceeded = 9,
     /// No queued withdrawal found to claim, or already claimed.
     NoQueuedWithdrawal = 10,
+    /// An existing queued withdrawal must be claimed before starting another.
+    WithdrawalAlreadyQueued = 18,
 }
 
 // ─── Contract ────────────────────────────────────────────────────────────────
@@ -467,6 +469,7 @@ impl YieldVaultContract {
     /// When cooldown mode is OFF (default), pays out immediately.
     /// When cooldown mode is ON, records a queued withdrawal and burns shares.
     /// Payout occurs after the cooldown period via [`claim_withdrawal`].
+    /// A positive withdrawal with an outstanding request returns `WithdrawalAlreadyQueued`.
     pub fn withdraw(
         env: Env,
         caller: Address,
@@ -490,7 +493,7 @@ impl YieldVaultContract {
         }
 
         if Self::read_queued_withdrawal(&env, &caller).is_some() {
-            return Err(VaultError::CooldownNotMet);
+            return Err(VaultError::WithdrawalAlreadyQueued);
         }
 
         let balance = Self::read_balance(&env, &caller);
