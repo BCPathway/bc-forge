@@ -53,7 +53,12 @@ export {
   onTransfer,
   onVaultDeposit,
 } from './events';
-export type { bcForgeEvent, SubscriptionOptions, EventListenerOptions } from './events';
+export type {
+  bcForgeEvent,
+  SubscriptionOptions,
+  EventListenerOptions,
+  MintListenerOptions,
+} from './events';
 export * from './errors';
 export * from './mockClient';
 

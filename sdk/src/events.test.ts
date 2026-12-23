@@ -20,7 +20,36 @@ import {
   onTransfer,
   onVaultDeposit,
   subscribeEvents,
+  type bcForgeEvent,
+  type MintEventData,
 } from './events';
+
+const mintTopic = xdr.ScVal.scvSymbol('mint');
+const mintValue = xdr.ScVal.scvVec([
+  xdr.ScVal.scvString('GADMIN'),
+  xdr.ScVal.scvString('GTO'),
+  xdr.ScVal.scvI128(
+    new xdr.Int128Parts({ lo: xdr.Uint64.fromString('100'), hi: xdr.Int64.fromString('0') }),
+  ),
+  xdr.ScVal.scvI128(
+    new xdr.Int128Parts({ lo: xdr.Uint64.fromString('100'), hi: xdr.Int64.fromString('0') }),
+  ),
+  xdr.ScVal.scvI128(
+    new xdr.Int128Parts({ lo: xdr.Uint64.fromString('100'), hi: xdr.Int64.fromString('0') }),
+  ),
+  xdr.ScVal.scvU32(1),
+]);
+
+function makeMintEventResponse(id: string) {
+  return {
+    id,
+    txHash: id,
+    ledger: 10,
+    contractId: 'C123',
+    topic: [mintTopic],
+    value: mintValue,
+  };
+}
 
 describe('EVENT_SCHEMA_VERSION', () => {
   it('starts at schema version 1', () => {
@@ -384,6 +413,111 @@ describe('Poll-based listeners (#928)', () => {
     expect(mintCallback.mock.calls[0][1]).toMatchObject({ to: 'GALICE' });
     expect(mintCallback.mock.calls[1][1]).toMatchObject({ to: 'GBOB' });
     unsub();
+  });
+
+  it('onMint reports polling failures and retries on the next poll', async () => {
+    const pollingError = new Error('RPC unavailable');
+    let firstPoll = true;
+    const getEvents = jest.fn(async () => {
+      if (firstPoll) {
+        firstPoll = false;
+        throw pollingError;
+      }
+      return { latestLedger: 10, events: [] };
+    });
+    const mockServer = { getEvents };
+    const onError = jest.fn();
+    const unsub = await onMint('http://localhost', 'C123', jest.fn(), {
+      pollingIntervalMs: 10,
+      startLedger: 10,
+      server: mockServer as any,
+      onError,
+    });
+
+    for (let attempt = 0; attempt < 20 && getEvents.mock.calls.length < 2; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    unsub();
+
+    expect(onError).toHaveBeenCalledWith(pollingError);
+    expect(mockServer.getEvents).toHaveBeenCalledTimes(2);
+  });
+
+  it('onMint reports callback failures and retries the event without advancing its cursor', async () => {
+    const callbackError = new Error('handler failed');
+    const getEvents = jest.fn(async (_request?: unknown) => ({
+      latestLedger: 10,
+      events: [makeMintEventResponse('retry-mint')],
+    }));
+    const mockServer = { getEvents };
+    let shouldThrow = true;
+    const callback = jest.fn(async (_event: bcForgeEvent, _data: MintEventData) => {
+      if (shouldThrow) {
+        shouldThrow = false;
+        throw callbackError;
+      }
+    });
+    const onError = jest.fn();
+    const unsub = await onMint('http://localhost', 'C123', callback, {
+      pollingIntervalMs: 10,
+      startLedger: 10,
+      server: mockServer as any,
+      onError,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    unsub();
+
+    const requestedLedgers = mockServer.getEvents.mock.calls
+      .slice(0, 2)
+      .map(([request]) => (request as { startLedger: number }).startLedger);
+    expect(onError).toHaveBeenCalledWith(callbackError);
+    expect(callback).toHaveBeenCalledTimes(2);
+    expect(requestedLedgers).toEqual([10, 10]);
+  });
+
+  it('onMint evicts old event IDs while deduplicating recent IDs', async () => {
+    const cacheCapacity = 10_000;
+    const allEvents = Array.from({ length: cacheCapacity + 1 }, (_, index) =>
+      makeMintEventResponse(`mint-${index}`),
+    );
+    let pollCount = 0;
+    const mockServer = {
+      getEvents: jest.fn(async () => {
+        pollCount += 1;
+        if (pollCount === 1) {
+          return { latestLedger: 10, events: allEvents };
+        }
+        if (pollCount === 2) {
+          return {
+            latestLedger: 10,
+            events: [allEvents[0], allEvents[allEvents.length - 1]],
+          };
+        }
+        return { latestLedger: 10, events: [] };
+      }),
+    };
+    const callback = jest.fn((_event: bcForgeEvent, _data: MintEventData) => {});
+    const unsub = await onMint('http://localhost', 'C123', callback, {
+      pollingIntervalMs: 5,
+      startLedger: 10,
+      server: mockServer as any,
+    });
+
+    for (
+      let attempt = 0;
+      attempt < 100 && callback.mock.calls.length < cacheCapacity + 2;
+      attempt += 1
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    unsub();
+
+    expect(callback).toHaveBeenCalledTimes(cacheCapacity + 2);
+    expect(callback.mock.calls.filter(([event]) => event.txHash === 'mint-0')).toHaveLength(2);
+    expect(
+      callback.mock.calls.filter(([event]) => event.txHash === `mint-${cacheCapacity}`),
+    ).toHaveLength(1);
   });
 
   it('subscribeEvents paginates cursors without skipping same-ledger events and clears timer on unsubscribe (#1570)', async () => {
