@@ -91,6 +91,35 @@ git rebase upstream/main
 
 > **Note on Test Snapshots**: Soroban test snapshots (`contracts/admin/test_snapshots/`) are generated test artifacts. They are ignored in `.gitignore` and must never be committed to git history.
 
+### Windows GNU linker: `export ordinal too large`
+
+The MinGW linker can fail with `ld.exe: error: export ordinal too large`
+when linking a Soroban host-test `cdylib`. The dependency graph exposed by
+`testutils` can exceed the 16-bit export ordinal range of that linker output.
+Changing the Rust target to Windows GNU again does not solve the error.
+
+On Windows, install the Visual Studio Build Tools with **Desktop development
+with C++** (including a Windows SDK), then run the tests with the MSVC Rust
+toolchain. The `+` argument leaves your global default toolchain unchanged.
+
+```powershell
+rustup toolchain install 1.96.0-x86_64-pc-windows-msvc
+cargo +1.96.0-x86_64-pc-windows-msvc test --locked -p bc-forge-wrapper
+```
+
+For the full host suite, use the same toolchain with `test --locked --workspace`.
+Alternatively, run tests inside WSL or a Linux container with Rust and Cargo
+installed. Linux links ELF libraries and does not have this PE export limit:
+
+```bash
+rustup toolchain install 1.96.0
+cargo +1.96.0 test --locked --workspace
+```
+
+Building for `wasm32-unknown-unknown` avoids the host linker but does not run
+host tests. The repository does not override the target or linker in
+`.cargo/config.toml`, so Linux CI remains unchanged.
+
 
 ## 📋 Workflow
 
