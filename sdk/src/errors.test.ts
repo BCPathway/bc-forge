@@ -5,6 +5,7 @@ import {
   extractContractErrorCode,
   TokenInsufficientBalanceError,
   TokenContractPausedError,
+  TokenMetadataImmutableError,
   ContractPausedError,
   RateLimitExceededError,
   UnauthorizedError,
@@ -24,6 +25,17 @@ describe('Map contract error codes to typed SDK errors (#929)', () => {
     expect(parsed?.message).toContain(
       'https://github.com/Ceejaytech25/bc-forge/blob/main/docs/sdk-errors.md#token-insufficient-balance',
     );
+  });
+
+  it('maps the metadata-immutable token error to a typed SDK error', () => {
+    const rawError = 'HostError: Error(Contract, #32)';
+    const parsed = parseContractError(rawError, 'update_metadata');
+
+    expect(parsed).toBeInstanceOf(TokenMetadataImmutableError);
+    expect(parsed?.code).toBe('TOKEN_METADATA_IMMUTABLE');
+    expect(parsed?.numericCode).toBe(32);
+    expect(parsed?.contractModule).toBe('token');
+    expect(parsed?.rawMessage).toBe(rawError);
   });
 
   it('parses another known token contract error code into typed ContractError', () => {
