@@ -10,13 +10,20 @@ mod test;
 mod test_milestones;
 
 use bc_forge_admin as admin;
-use bc_forge_token::BcForgeTokenClient;
+use bc_forge_lifecycle as lifecycle;
 use bc_forge_ttl as ttl;
 use soroban_sdk::auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation};
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, symbol_short, Address, Env, IntoVal,
-    Symbol, Val, Vec,
+    contract, contractclient, contracterror, contractimpl, contracttype, symbol_short, Address,
+    Env, IntoVal, Symbol, Val, Vec,
 };
+
+// Use a client-only binding so the token's WASM entry points aren't linked into vesting.
+#[contractclient(name = "VestingTokenClient")]
+pub trait VestingTokenInterface {
+    fn mint(minter: Address, to: Address, amount: i128);
+    fn transfer(from: Address, to: Address, amount: i128);
+}
 
 #[derive(Clone)]
 #[contracttype]
@@ -47,6 +54,18 @@ pub struct VestingSchedule {
     pub cliff_ledger: u32,
     pub end_ledger: u32,
     pub released_amount: i128,
+    pub revocable: bool,
+}
+
+pub const MAX_VESTING_BATCH_SIZE: u32 = 50;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[contracttype]
+pub struct VestingScheduleInput {
+    pub beneficiary: Address,
+    pub total_amount: i128,
+    pub cliff_ledgers: u32,
+    pub duration_ledgers: u32,
     pub revocable: bool,
 }
 
@@ -122,6 +141,9 @@ pub enum VestingError {
     UnauthorizedBeneficiaryTransfer = 18,
     /// The new beneficiary is the zero address.
     InvalidBeneficiary = 19,
+    BatchEmpty = 20,
+    BatchTooLarge = 21,
+    ContractPaused = 22,
 }
 
 #[contract]
@@ -193,6 +215,44 @@ impl VestingContract {
         );
     }
 
+    fn store_new_schedule(
+        env: &Env,
+        schedule_id: u64,
+        start_ledger: u32,
+        input: VestingScheduleInput,
+    ) {
+        let cliff_ledger = start_ledger + input.cliff_ledgers;
+        let end_ledger = start_ledger + input.duration_ledgers;
+        let stored = StoredVestingSchedule {
+            schedule: VestingSchedule {
+                beneficiary: input.beneficiary.clone(),
+                total_amount: input.total_amount,
+                cliff_ledger,
+                end_ledger,
+                released_amount: 0,
+                revocable: input.revocable,
+            },
+            start_ledger,
+            revoked_at_ledger: None,
+            schedule_id,
+        };
+        Self::write_schedule(env, schedule_id, &stored);
+
+        let mut schedule_ids = Self::beneficiary_schedule_ids(env, &input.beneficiary);
+        schedule_ids.push_back(schedule_id);
+        Self::write_beneficiary_schedule_ids(env, &input.beneficiary, &schedule_ids);
+
+        events::emit_vesting_created(
+            env,
+            schedule_id,
+            &input.beneficiary,
+            input.total_amount,
+            cliff_ledger,
+            end_ledger,
+            input.revocable,
+        );
+    }
+
     /// Vested amount under the linear curve, given the effective (possibly
     /// revocation-clamped) ledger.
     fn linear_vested_amount(schedule: &StoredVestingSchedule, effective_ledger: u32) -> i128 {
@@ -256,9 +316,9 @@ impl VestingContract {
         Self::vested_amount(env, schedule, current_ledger) - schedule.schedule.released_amount
     }
 
-    fn token_client(env: &Env) -> BcForgeTokenClient<'_> {
+    fn token_client(env: &Env) -> VestingTokenClient<'_> {
         let token = Self::read_token(env);
-        BcForgeTokenClient::new(env, &token)
+        VestingTokenClient::new(env, &token)
     }
 
     fn authorize_current_contract_call(
@@ -386,41 +446,88 @@ impl VestingContract {
 
             let start_ledger = env.ledger().sequence();
             let schedule_id = Self::next_schedule_id(&env);
-            let cliff_ledger = start_ledger + cliff;
-            let end_ledger = start_ledger + duration;
-
             Self::mint_into_vault(&env, amount);
-
-            let schedule = StoredVestingSchedule {
-                schedule: VestingSchedule {
-                    beneficiary: beneficiary.clone(),
-                    total_amount: amount,
-                    cliff_ledger,
-                    end_ledger,
-                    released_amount: 0,
-                    revocable,
-                },
-                start_ledger,
-                revoked_at_ledger: None,
-                schedule_id,
-            };
-            Self::write_schedule(&env, schedule_id, &schedule);
-
-            let mut schedule_ids = Self::beneficiary_schedule_ids(&env, &beneficiary);
-            schedule_ids.push_back(schedule_id);
-            Self::write_beneficiary_schedule_ids(&env, &beneficiary, &schedule_ids);
-
-            events::emit_vesting_created(
+            Self::store_new_schedule(
                 &env,
                 schedule_id,
-                &beneficiary,
-                amount,
-                cliff_ledger,
-                end_ledger,
-                revocable,
+                start_ledger,
+                VestingScheduleInput {
+                    beneficiary,
+                    total_amount: amount,
+                    cliff_ledgers: cliff,
+                    duration_ledgers: duration,
+                    revocable,
+                },
             );
             Ok(schedule_id)
         })
+    }
+
+    /// Atomically creates and funds 1 to 50 schedules, returning IDs in input order.
+    /// Each duration must be strictly greater than its cliff.
+    pub fn create_vesting_batch(
+        env: Env,
+        caller: Address,
+        schedules: Vec<VestingScheduleInput>,
+    ) -> Result<Vec<u64>, VestingError> {
+        reentrancy_guard!(&env, "create_vesting", {
+            Self::ensure_initialized(&env)?;
+            ttl::extend_instance_ttl(&env);
+            admin::require_admin(&env, &caller);
+
+            if schedules.is_empty() {
+                return Err(VestingError::BatchEmpty);
+            }
+            if schedules.len() > MAX_VESTING_BATCH_SIZE {
+                return Err(VestingError::BatchTooLarge);
+            }
+
+            let start_ledger = env.ledger().sequence();
+            let mut total_amount = 0i128;
+            let mut created_ids = Vec::new(&env);
+            for input in schedules {
+                if input.total_amount <= 0 {
+                    return Err(VestingError::InvalidAmount);
+                }
+                if input.duration_ledgers == 0
+                    || start_ledger.checked_add(input.duration_ledgers).is_none()
+                {
+                    return Err(VestingError::InvalidDuration);
+                }
+                if input.cliff_ledgers >= input.duration_ledgers {
+                    return Err(VestingError::CliffAfterEnd);
+                }
+                total_amount = total_amount
+                    .checked_add(input.total_amount)
+                    .ok_or(VestingError::InvalidAmount)?;
+
+                let schedule_id = Self::next_schedule_id(&env);
+                Self::store_new_schedule(&env, schedule_id, start_ledger, input);
+                created_ids.push_back(schedule_id);
+            }
+            Self::mint_into_vault(&env, total_amount);
+            Ok(created_ids)
+        })
+    }
+
+    /// Blocks beneficiary releases and delegated claims until a pauser unpauses.
+    pub fn pause(env: Env, caller: Address) -> Result<(), VestingError> {
+        Self::ensure_initialized(&env)?;
+        admin::require_pauser(&env, &caller);
+        lifecycle::set_paused(&env, true);
+        Ok(())
+    }
+
+    pub fn unpause(env: Env, caller: Address) -> Result<(), VestingError> {
+        Self::ensure_initialized(&env)?;
+        admin::require_pauser(&env, &caller);
+        lifecycle::set_paused(&env, false);
+        Ok(())
+    }
+
+    pub fn is_paused(env: Env) -> bool {
+        ttl::extend_instance_ttl(&env);
+        lifecycle::is_paused(&env)
     }
 
     /// Adds tokens to an existing schedule without creating a new id (#1460).
@@ -476,6 +583,9 @@ impl VestingContract {
     pub fn release(env: Env, beneficiary: Address) -> Result<i128, VestingError> {
         reentrancy_guard!(&env, "release", {
             Self::ensure_initialized(&env)?;
+            if lifecycle::is_paused(&env) {
+                return Err(VestingError::ContractPaused);
+            }
             beneficiary.require_auth();
 
             let current_ledger = env.ledger().sequence();
@@ -763,6 +873,9 @@ impl VestingContract {
     ) -> Result<i128, VestingError> {
         reentrancy_guard!(&env, "claim_on_behalf", {
             Self::ensure_initialized(&env)?;
+            if lifecycle::is_paused(&env) {
+                return Err(VestingError::ContractPaused);
+            }
             caller.require_auth();
 
             if caller != beneficiary {
