@@ -7,7 +7,18 @@
 #![no_std]
 
 use bc_forge_admin as admin;
-use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, String};
+use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, Env, String};
+
+/// Typed errors for rate-limit configuration.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[contracterror]
+#[repr(u32)]
+pub enum RateLimitError {
+    /// Rate limit must be greater than zero.
+    ZeroLimit = 1,
+    /// Rate limit window duration must be greater than zero.
+    ZeroWindow = 2,
+}
 
 #[derive(Clone)]
 #[contracttype]
@@ -104,16 +115,30 @@ impl BcForgeRateLimit {
             .set(&DataKey::GlobalCount(operation_type.clone()), state);
     }
 
-    fn save_address_state(env: &Env, address: &Address, operation_type: &String, state: &RateLimitState) {
+    fn save_address_state(
+        env: &Env,
+        address: &Address,
+        operation_type: &String,
+        state: &RateLimitState,
+    ) {
         let key = DataKey::AddressCount(address.clone(), operation_type.clone());
         env.storage().persistent().set(&key, state);
-        env.storage().persistent().extend_ttl(&key, 100_000, 200_000);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, 100_000, 200_000);
     }
 
-    fn save_address_config(env: &Env, address: &Address, operation_type: &String, config: &RateLimitConfig) {
+    fn save_address_config(
+        env: &Env,
+        address: &Address,
+        operation_type: &String,
+        config: &RateLimitConfig,
+    ) {
         let key = DataKey::AddressRateLimit(address.clone(), operation_type.clone());
         env.storage().persistent().set(&key, config);
-        env.storage().persistent().extend_ttl(&key, 100_000, 200_000);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, 100_000, 200_000);
     }
 
     /// Check if the operation is allowed based on rate limits.
@@ -172,13 +197,24 @@ impl BcForgeRateLimit {
         true
     }
 
+    fn validate_config(limit: u64, window_seconds: u64) -> Result<(), RateLimitError> {
+        if limit == 0 {
+            return Err(RateLimitError::ZeroLimit);
+        }
+        if window_seconds == 0 {
+            return Err(RateLimitError::ZeroWindow);
+        }
+        Ok(())
+    }
+
     /// Set global rate limit for an operation type
     pub fn internal_set_global_rate_limit(
         env: &Env,
         operation_type: &String,
         limit: u64,
         window_seconds: u64,
-    ) {
+    ) -> Result<(), RateLimitError> {
+        Self::validate_config(limit, window_seconds)?;
         let config = RateLimitConfig {
             limit,
             window_seconds,
@@ -186,6 +222,7 @@ impl BcForgeRateLimit {
         env.storage()
             .instance()
             .set(&DataKey::GlobalRateLimit(operation_type.clone()), &config);
+        Ok(())
     }
 
     /// Set per-address rate limit for an operation type
@@ -195,12 +232,14 @@ impl BcForgeRateLimit {
         operation_type: &String,
         limit: u64,
         window_seconds: u64,
-    ) {
+    ) -> Result<(), RateLimitError> {
+        Self::validate_config(limit, window_seconds)?;
         let config = RateLimitConfig {
             limit,
             window_seconds,
         };
         Self::save_address_config(env, address, operation_type, &config);
+        Ok(())
     }
 }
 
@@ -225,7 +264,7 @@ impl BcForgeRateLimit {
         operation_type: soroban_sdk::String,
         limit: u64,
         window_seconds: u64,
-    ) {
+    ) -> Result<(), RateLimitError> {
         admin::require_role_guard(&env, admin::Role::Admin, &caller);
         BcForgeRateLimit::internal_set_global_rate_limit(
             &env,
@@ -243,7 +282,7 @@ impl BcForgeRateLimit {
         operation_type: soroban_sdk::String,
         limit: u64,
         window_seconds: u64,
-    ) {
+    ) -> Result<(), RateLimitError> {
         admin::require_role_guard(&env, admin::Role::Admin, &caller);
         BcForgeRateLimit::internal_set_address_rate_limit(
             &env,
@@ -290,14 +329,14 @@ mod tests {
             operation_type: soroban_sdk::String,
             limit: u64,
             window_seconds: u64,
-        ) {
+        ) -> Result<(), RateLimitError> {
             super::BcForgeRateLimit::set_global_rate_limit(
                 env,
                 caller,
                 operation_type,
                 limit,
                 window_seconds,
-            );
+            )
         }
 
         pub fn set_address_rate_limit(
@@ -307,7 +346,7 @@ mod tests {
             operation_type: soroban_sdk::String,
             limit: u64,
             window_seconds: u64,
-        ) {
+        ) -> Result<(), RateLimitError> {
             super::BcForgeRateLimit::set_address_rate_limit(
                 env,
                 caller,
@@ -315,7 +354,7 @@ mod tests {
                 operation_type,
                 limit,
                 window_seconds,
-            );
+            )
         }
 
         pub fn check_rate_limit(
@@ -387,7 +426,7 @@ mod tests {
         let op = soroban_sdk::String::from_str(&env, "mint");
 
         let result = client.try_set_global_rate_limit(&unauthorized, &op, &100, &60);
-        assert_eq!(result, Err(Ok(soroban_sdk::Error::from_contract_error(3))));
+        assert_eq!(result, Err(Err(soroban_sdk::InvokeError::Contract(3))));
     }
 
     #[test]
@@ -409,7 +448,7 @@ mod tests {
         let op = soroban_sdk::String::from_str(&env, "transfer");
 
         let result = client.try_set_address_rate_limit(&unauthorized, &addr, &op, &50, &120);
-        assert_eq!(result, Err(Ok(soroban_sdk::Error::from_contract_error(3))));
+        assert_eq!(result, Err(Err(soroban_sdk::InvokeError::Contract(3))));
     }
 
     #[test]
@@ -423,5 +462,47 @@ mod tests {
         assert!(client.check_rate_limit(&None, &op, &1));
         assert!(client.check_rate_limit(&None, &op, &1));
         assert!(!client.check_rate_limit(&None, &op, &1));
+    }
+
+    #[test]
+    fn test_set_global_rate_limit_rejects_zero_limit() {
+        let (env, admin_addr, rate_limit_contract_id) = setup();
+        let client = RateLimitContractClient::new(&env, &rate_limit_contract_id);
+
+        let op = soroban_sdk::String::from_str(&env, "mint");
+        let result = client.try_set_global_rate_limit(&admin_addr, &op, &0, &60);
+        assert_eq!(result, Err(Ok(RateLimitError::ZeroLimit)));
+    }
+
+    #[test]
+    fn test_set_global_rate_limit_rejects_zero_window() {
+        let (env, admin_addr, rate_limit_contract_id) = setup();
+        let client = RateLimitContractClient::new(&env, &rate_limit_contract_id);
+
+        let op = soroban_sdk::String::from_str(&env, "mint");
+        let result = client.try_set_global_rate_limit(&admin_addr, &op, &100, &0);
+        assert_eq!(result, Err(Ok(RateLimitError::ZeroWindow)));
+    }
+
+    #[test]
+    fn test_set_address_rate_limit_rejects_zero_limit() {
+        let (env, admin_addr, rate_limit_contract_id) = setup();
+        let client = RateLimitContractClient::new(&env, &rate_limit_contract_id);
+
+        let addr = Address::generate(&env);
+        let op = soroban_sdk::String::from_str(&env, "transfer");
+        let result = client.try_set_address_rate_limit(&admin_addr, &addr, &op, &0, &120);
+        assert_eq!(result, Err(Ok(RateLimitError::ZeroLimit)));
+    }
+
+    #[test]
+    fn test_set_address_rate_limit_rejects_zero_window() {
+        let (env, admin_addr, rate_limit_contract_id) = setup();
+        let client = RateLimitContractClient::new(&env, &rate_limit_contract_id);
+
+        let addr = Address::generate(&env);
+        let op = soroban_sdk::String::from_str(&env, "transfer");
+        let result = client.try_set_address_rate_limit(&admin_addr, &addr, &op, &50, &0);
+        assert_eq!(result, Err(Ok(RateLimitError::ZeroWindow)));
     }
 }

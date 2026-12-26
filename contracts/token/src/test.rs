@@ -225,7 +225,8 @@ fn test_batch_transfer_rate_limit_checks_aggregate_once() {
             &String::from_str(&env, crate::rate_limit::OPERATION_TRANSFER),
             1,
             3600,
-        );
+        )
+        .unwrap();
     });
 
     let recipients = vec![
