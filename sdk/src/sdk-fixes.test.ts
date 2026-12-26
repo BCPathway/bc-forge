@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+// SPDX-License-Identifier: MIT
+import { describe, expect, it } from '@jest/globals';
 import { getFailedPayoutErrorDiagnostic, isMissingPayout } from './payoutDiagnostic';
 import { vestedAtBoundary } from './vestingBoundary';
 

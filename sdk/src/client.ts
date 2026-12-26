@@ -421,7 +421,7 @@ export class bcForgeClient {
       type: {
         base_fee: ['symbol', 'i128'],
         complexity_multiplier: ['symbol', 'u32'],
-        enabled: ['symbol', 'bool'],
+        enabled: ['symbol', null],
         max_fee: ['symbol', 'i128'],
       },
     });
@@ -949,6 +949,38 @@ export class bcForgeClient {
   async isFrozen(account: string): Promise<boolean> {
     const result = await this.queryContract('is_frozen', [addressToScVal(account)]);
     return Boolean(scValToNative(result));
+  }
+
+  /**
+   * Freeze an account so it can neither send nor receive tokens.
+   * Requires compliance or admin authorization.
+   *
+   * @param account - Stellar public key or contract address to freeze
+   * @param source  - Authorized caller keypair (or omit to use configured walletAdapter)
+   */
+  async freeze(account: string, source?: Keypair): Promise<TransactionResult> {
+    const signerAddress = this.getSignerAddress(source);
+    return this.invokeContract(
+      'freeze',
+      [addressToScVal(signerAddress), addressToScVal(account)],
+      source,
+    );
+  }
+
+  /**
+   * Unfreeze a previously frozen account.
+   * Requires compliance or admin authorization.
+   *
+   * @param account - Stellar public key or contract address to unfreeze
+   * @param source  - Authorized caller keypair (or omit to use configured walletAdapter)
+   */
+  async unfreeze(account: string, source?: Keypair): Promise<TransactionResult> {
+    const signerAddress = this.getSignerAddress(source);
+    return this.invokeContract(
+      'unfreeze',
+      [addressToScVal(signerAddress), addressToScVal(account)],
+      source,
+    );
   }
 
   /**

@@ -31,6 +31,8 @@ import { createEstimateGasCommand } from "./commands/estimate-gas.js"
 import { createTtlCommand } from "./commands/ttl.js";
 import { createSignCommand } from "./commands/sign.js";
 import { createEventsCommand } from "./commands/events.js";
+import { createTokenCommand } from "./commands/token.js";
+import { createFreezeCommand } from "./commands/freeze.js";
 
 import { addNetworkOptions, attachNetworkResolution } from "./network.js";
 
@@ -87,6 +89,9 @@ export function buildProgram(): Command {
     .addCommand(createAccountCommand())
     .addCommand(createPauseCommand("pause"))
     .addCommand(createPauseCommand("unpause"))
+    .addCommand(createFreezeCommand("freeze"))
+    .addCommand(createFreezeCommand("unfreeze"))
+    .addCommand(createTokenCommand())
     .addCommand(createMultisigCommand())
     .addCommand(createCompletionsCommand())
     .addCommand(createWizardCommand())
@@ -99,8 +104,7 @@ export function buildProgram(): Command {
     .addCommand(createSignCommand())
     .addCommand(createEventsCommand())
     .addCommand(createMetadataCommand())
-    .addCommand(createAllowanceCommand())
-    .addCommand(createCompletionsCommand());
+    .addCommand(createAllowanceCommand());
 
 
   return program;

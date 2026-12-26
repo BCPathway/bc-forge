@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+// SPDX-License-Identifier: MIT
+import { describe, expect, it } from '@jest/globals';
 import {
   foldAllowances,
   isStaleQuote,
@@ -38,6 +39,7 @@ describe('allowance projection (#1632)', () => {
       spender: 'G2',
       amount: 100n,
       expirationLedger: 0,
+      updatedLedger: 5,
     };
     const [allowance] = foldAllowances([{ ...base, ledger: 5 }], 10);
     expect(allowance?.amount).toBe(100n);
