@@ -13,7 +13,7 @@ import { scValToNative } from './utils';
 const config = {
   rpcUrl: 'https://soroban-testnet.stellar.org',
   networkPassphrase: 'Test SDF Network ; September 2015',
-  contractId: 'CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526',
+  contractId: 'CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526',
 };
 
 const feeConfig: FeeConfig = {
@@ -30,7 +30,7 @@ function feeConfigScVal(value: FeeConfig): xdr.ScVal {
     type: {
       base_fee: ['symbol', 'i128'],
       complexity_multiplier: ['symbol', 'u32'],
-      enabled: ['symbol', 'bool'],
+      enabled: ['symbol', null],
       max_fee: ['symbol', 'i128'],
     },
   });

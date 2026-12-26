@@ -421,7 +421,7 @@ export class bcForgeClient {
       type: {
         base_fee: ['symbol', 'i128'],
         complexity_multiplier: ['symbol', 'u32'],
-        enabled: ['symbol', 'bool'],
+        enabled: ['symbol', null],
         max_fee: ['symbol', 'i128'],
       },
     });

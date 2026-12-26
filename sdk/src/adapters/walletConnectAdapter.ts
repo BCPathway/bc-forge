@@ -39,20 +39,23 @@ export class WalletConnectAdapter implements WalletAdapter {
   }
 
   async connect(): Promise<void> {
-    if (!this.client) {
+    let client = this.client;
+    if (!client) {
       // Lazy import to avoid hard dependency at bundle time.
-      const mod: any = await import('@walletconnect/sign-client');
+      const pkg = '@walletconnect/sign-client';
+      const mod: any = await import(pkg);
       const SignClient = mod.SignClient ?? mod.default;
       if (!SignClient?.init) {
         throw new Error('WalletConnect SignClient is not available');
       }
-      this.client = await SignClient.init({
+      client = (await SignClient.init({
         projectId: this.options.projectId,
         metadata: this.options.metadata,
-      });
+      })) as WalletConnectSignClientLike;
+      this.client = client;
     }
 
-    const { uri, approval } = await this.client.connect({
+    const { uri, approval } = await client.connect({
       requiredNamespaces: {
         stellar: {
           chains: [this.getChain()],
