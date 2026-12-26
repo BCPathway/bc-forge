@@ -164,6 +164,27 @@ describe('calculateApy (#745)', () => {
       expect(result!.current.ledger).toBe(LATEST_LEDGER);
       expect(result!.historical.ledger).toBe(LATEST_LEDGER - LOOKBACK);
     });
+
+    it('computes share prices accurately when i128 balances exceed safe integers', async () => {
+      const assets = 9_007_199_254_740_993n;
+      const shares = 6_004_799_503_160_662n;
+      const values = [assets, shares, assets, shares];
+      let call = 0;
+      mockSimulateTransaction.mockImplementation(async () =>
+        makeSimSuccess(values[call++]),
+      );
+
+      const result = await calculateApy({
+        rpcUrl: MOCK_RPC_URL,
+        networkPassphrase: MOCK_PASSPHRASE,
+        contractId: MOCK_CONTRACT_ID,
+        lookbackLedgers: LOOKBACK,
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.historical.sharePrice).toBe(1.5);
+      expect(result!.current.sharePrice).toBe(1.5);
+    });
   });
 
   describe('error paths', () => {

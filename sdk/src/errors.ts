@@ -203,6 +203,13 @@ export class TokenUnauthorizedError extends UnauthorizedError {
   }
 }
 
+export class TokenMetadataImmutableError extends ContractError {
+  constructor(rawMessage?: string) {
+    super('TOKEN_METADATA_IMMUTABLE', 32, 'Token name and symbol have been permanently locked', 'token-metadata-immutable', 'token', rawMessage);
+    this.name = 'TokenMetadataImmutableError';
+  }
+}
+
 // ─── Admin Contract Errors ──────────────────────────────────────────────────
 
 export class AdminRoleNotGrantedError extends ContractError {
@@ -395,6 +402,7 @@ const TOKEN_ERROR_MAP: Record<number, new (msg?: string) => ContractError> = {
   24: TokenAccountFrozenError,
   30: TokenCannotFreezeReserveError,
   31: TokenUnauthorizedError,
+  32: TokenMetadataImmutableError,
 };
 
 const ADMIN_ERROR_MAP: Record<number, new (msg?: string) => ContractError> = {
