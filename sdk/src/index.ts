@@ -25,8 +25,9 @@
 export { bcForgeClient, Role } from './client';
 export type {
   BatchMintRecipient,
-  bcForgeClientConfig,
   FeeConfig,
+  FeeExemption,
+  bcForgeClientConfig,
   RbacInitResult,
   RoleHierarchy,
   TransactionResult,
@@ -52,7 +53,12 @@ export {
   onTransfer,
   onVaultDeposit,
 } from './events';
-export type { bcForgeEvent, SubscriptionOptions, EventListenerOptions } from './events';
+export type {
+  bcForgeEvent,
+  SubscriptionOptions,
+  EventListenerOptions,
+  MintListenerOptions,
+} from './events';
 export * from './errors';
 export * from './mockClient';
 

@@ -50,9 +50,9 @@ describe('bcForgeClient fee configuration and treasury methods', () => {
 
       const config = await client.getFeeConfig();
       expect(config).toEqual({
-        baseFee: 150n,
-        complexityMultiplier: 4,
-        maxFee: 5000n,
+        base_fee: 150n,
+        complexity_multiplier: 4,
+        max_fee: 5000n,
         enabled: true,
       });
     });
@@ -79,9 +79,9 @@ describe('bcForgeClient fee configuration and treasury methods', () => {
         invokeContract;
 
       const feeConfig: FeeConfig = {
-        baseFee: 200n,
-        complexityMultiplier: 3,
-        maxFee: 2000n,
+        base_fee: 200n,
+        complexity_multiplier: 3,
+        max_fee: 2000n,
         enabled: false,
       };
       const result = await client.setFeeConfig(feeConfig, adminKeypair);
@@ -110,24 +110,24 @@ describe('bcForgeClient fee configuration and treasury methods', () => {
       });
     });
 
-    it('rejects negative baseFee, negative maxFee, or out-of-range complexityMultiplier', async () => {
+    it('rejects negative base_fee, negative max_fee, or out-of-range complexity_multiplier', async () => {
       await expect(
         client.setFeeConfig(
-          { baseFee: -1n, complexityMultiplier: 1, maxFee: 100n, enabled: true },
+          { base_fee: -1n, complexity_multiplier: 1, max_fee: 100n, enabled: true },
           adminKeypair,
         ),
       ).rejects.toThrow(/base fee/i);
 
       await expect(
         client.setFeeConfig(
-          { baseFee: 1n, complexityMultiplier: 1, maxFee: -1n, enabled: true },
+          { base_fee: 1n, complexity_multiplier: 1, max_fee: -1n, enabled: true },
           adminKeypair,
         ),
       ).rejects.toThrow(/max fee/i);
 
       await expect(
         client.setFeeConfig(
-          { baseFee: 1n, complexityMultiplier: -1, maxFee: 100n, enabled: true },
+          { base_fee: 1n, complexity_multiplier: -1, max_fee: 100n, enabled: true },
           adminKeypair,
         ),
       ).rejects.toThrow(/complexity multiplier/i);

@@ -157,9 +157,9 @@ export function parseFeeSetInputs(opts: RawFeeSetOptions): ParsedFeeSetInput {
     const enabled = opts.disabled ? false : true;
 
     feeConfig = {
-      baseFee,
-      complexityMultiplier,
-      maxFee,
+      base_fee: baseFee,
+      complexity_multiplier: complexityMultiplier,
+      max_fee: maxFee,
       enabled,
     };
   }
@@ -318,11 +318,11 @@ function createShowCommand(deps: FeeCommandDeps): Command {
             logInfo("Fee configuration: not configured");
           } else {
             logInfo("Fee configuration:");
-            logInfo(`  Base fee: ${result.feeConfig.baseFee}`);
+            logInfo(`  Base fee: ${result.feeConfig.base_fee}`);
             logInfo(
-              `  Complexity multiplier: ${result.feeConfig.complexityMultiplier}`
+              `  Complexity multiplier: ${result.feeConfig.complexity_multiplier}`
             );
-            logInfo(`  Max fee: ${result.feeConfig.maxFee}`);
+            logInfo(`  Max fee: ${result.feeConfig.max_fee}`);
             logInfo(`  Enabled: ${result.feeConfig.enabled}`);
           }
           if (result.treasury === null) {
@@ -417,7 +417,7 @@ function createSetCommand(deps: FeeCommandDeps): Command {
         if (result.feeConfig) {
           const cfg = result.feeConfig.config;
           logInfo(
-            `Fee configuration updated (baseFee=${cfg.baseFee}, complexityMultiplier=${cfg.complexityMultiplier}, maxFee=${cfg.maxFee}, enabled=${cfg.enabled})` +
+            `Fee configuration updated (baseFee=${cfg.base_fee}, complexityMultiplier=${cfg.complexity_multiplier}, maxFee=${cfg.max_fee}, enabled=${cfg.enabled})` +
               (result.feeConfig.success
                 ? ` (tx ${result.feeConfig.hash})`
                 : ` (failed: ${result.feeConfig.hash})`)

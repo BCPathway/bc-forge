@@ -7,9 +7,9 @@ export interface TransactionResult {
 }
 
 export interface FeeConfig {
-  baseFee: bigint;
-  complexityMultiplier: number;
-  maxFee: bigint;
+  base_fee: bigint;
+  complexity_multiplier: number;
+  max_fee: bigint;
   enabled: boolean;
 }
 

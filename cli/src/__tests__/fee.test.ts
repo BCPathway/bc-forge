@@ -153,9 +153,9 @@ describe("CLI fee command group (#1659)", () => {
     it("displays configured fee parameters and treasury in human and JSON modes", async () => {
       const treasuryAddr = Keypair.random().publicKey();
       const feeConfig: FeeConfig = {
-        baseFee: 250n,
-        complexityMultiplier: 3,
-        maxFee: 10_000n,
+        base_fee: 250n,
+        complexity_multiplier: 3,
+        max_fee: 10_000n,
         enabled: true,
       };
       const { client } = createMockFeeClient({
@@ -205,9 +205,9 @@ describe("CLI fee command group (#1659)", () => {
         contractId: VALID_CONTRACT_ID,
         configured: true,
         feeConfig: {
-          baseFee: "250",
-          complexityMultiplier: 3,
-          maxFee: "10000",
+          base_fee: "250",
+          complexity_multiplier: 3,
+          max_fee: "10000",
           enabled: true,
         },
         treasury: treasuryAddr,
@@ -281,9 +281,9 @@ describe("CLI fee command group (#1659)", () => {
           method: "setFeeConfig",
           args: [
             {
-              baseFee: 100n,
-              complexityMultiplier: 2,
-              maxFee: 5000n,
+              base_fee: 100n,
+              complexity_multiplier: 2,
+              max_fee: 5000n,
               enabled: true,
             },
             admin.publicKey(),
@@ -301,9 +301,9 @@ describe("CLI fee command group (#1659)", () => {
         submitted: true,
         feeConfig: {
           config: {
-            baseFee: "100",
-            complexityMultiplier: 2,
-            maxFee: "5000",
+            base_fee: "100",
+            complexity_multiplier: 2,
+            max_fee: "5000",
             enabled: true,
           },
           success: true,
@@ -349,9 +349,9 @@ describe("CLI fee command group (#1659)", () => {
           method: "setFeeConfig",
           args: [
             {
-              baseFee: 0n,
-              complexityMultiplier: 0,
-              maxFee: 0n,
+              base_fee: 0n,
+              complexity_multiplier: 0,
+              max_fee: 0n,
               enabled: false,
             },
             admin.publicKey(),
@@ -444,9 +444,9 @@ describe("CLI fee command group (#1659)", () => {
         networkPassphrase: MAINNET_PASSPHRASE,
         sourceKeypair: admin,
         feeConfig: {
-          baseFee: 50n,
-          complexityMultiplier: 1,
-          maxFee: 500n,
+          base_fee: 50n,
+          complexity_multiplier: 1,
+          max_fee: 500n,
           enabled: true,
         },
         forceSingleSigner: true,

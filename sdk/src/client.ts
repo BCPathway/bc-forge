@@ -45,6 +45,8 @@ import {
   Account,
 } from '@stellar/stellar-sdk';
 import type { WalletAdapter } from './walletAdapter';
+import type { FeeConfig, FeeExemption } from './generated/src';
+export type { FeeConfig, FeeExemption } from './generated/src';
 
 import {
   buildInvokeTransaction,
@@ -114,18 +116,6 @@ export interface BatchMintRecipient {
   to: string;
   /** Number of tokens to mint */
   amount: bigint;
-}
-
-/** Dynamic fee configuration matching the token contract's `FeeConfig` struct. */
-export interface FeeConfig {
-  /** Base fee amount charged per operation (in base units). */
-  baseFee: bigint;
-  /** Multiplier applied to the fee based on operation complexity (u32). */
-  complexityMultiplier: number;
-  /** Maximum fee cap (in base units). */
-  maxFee: bigint;
-  /** Whether fee charging is enabled. */
-  enabled: boolean;
 }
 
 /** Result of on-chain state verification after initialization */
@@ -405,24 +395,16 @@ export class bcForgeClient {
   }
 
   /**
-   * Get the configured dynamic fee parameters, or `null` when fee configuration
-   * has not been set on the contract (`TokenFeeNotConfiguredError`).
+   * Read the current fee configuration.
+   *
+   * Returns null when the contract has not been configured with fees yet.
+   * Other contract and RPC errors are propagated as their typed SDK errors.
    */
   async getFeeConfig(): Promise<FeeConfig | null> {
     try {
       const result = await this.queryContract('get_fee_config', []);
-      const native = scValToNative(result) as Record<string, unknown>;
-      const baseFee = native.base_fee ?? native.baseFee;
-      const complexityMultiplier = native.complexity_multiplier ?? native.complexityMultiplier;
-      const maxFee = native.max_fee ?? native.maxFee;
-      const enabled = native.enabled;
-      return {
-        baseFee: BigInt(baseFee as string | number | bigint),
-        complexityMultiplier: Number(complexityMultiplier),
-        maxFee: BigInt(maxFee as string | number | bigint),
-        enabled: Boolean(enabled),
-      };
-    } catch (error: unknown) {
+      return scValToNative(result) as FeeConfig;
+    } catch (error) {
       if (error instanceof TokenFeeNotConfiguredError) {
         return null;
       }
@@ -431,25 +413,23 @@ export class bcForgeClient {
   }
 
   /**
-   * Set the token contract's dynamic fee configuration (Admin-only).
+   * Configure token fees. The contract enforces Admin authorization and its
+   * configured privilege-action timelock; contract errors are propagated.
    *
-   * @param config - Fee parameters (`baseFee`, `complexityMultiplier`, `maxFee`, `enabled`)
-   * @param source - Admin keypair (or connected wallet adapter)
+   * @param config - Generated fee configuration (amounts are exact i128 bigints)
+   * @param source - Admin keypair (or connected WalletAdapter)
    */
-  async setFeeConfig(
-    config: FeeConfig,
-    source?: Keypair,
-  ): Promise<TransactionResult> {
-    if (config.baseFee < 0n) {
+  async setFeeConfig(config: FeeConfig, source?: Keypair): Promise<TransactionResult> {
+    if (config.base_fee < 0n) {
       throw new Error('Base fee cannot be negative');
     }
-    if (config.maxFee < 0n) {
+    if (config.max_fee < 0n) {
       throw new Error('Max fee cannot be negative');
     }
     if (
-      !Number.isInteger(config.complexityMultiplier) ||
-      config.complexityMultiplier < 0 ||
-      config.complexityMultiplier > 0xffffffff
+      !Number.isInteger(config.complexity_multiplier) ||
+      config.complexity_multiplier < 0 ||
+      config.complexity_multiplier > 0xffffffff
     ) {
       throw new Error('Complexity multiplier must be an unsigned 32-bit integer');
     }
@@ -458,11 +438,11 @@ export class bcForgeClient {
     const configScVal = xdr.ScVal.scvMap([
       new xdr.ScMapEntry({
         key: xdr.ScVal.scvSymbol('base_fee'),
-        val: i128ToScVal(config.baseFee),
+        val: i128ToScVal(config.base_fee),
       }),
       new xdr.ScMapEntry({
         key: xdr.ScVal.scvSymbol('complexity_multiplier'),
-        val: u32ToScVal(config.complexityMultiplier),
+        val: u32ToScVal(config.complexity_multiplier),
       }),
       new xdr.ScMapEntry({
         key: xdr.ScVal.scvSymbol('enabled'),
@@ -470,12 +450,37 @@ export class bcForgeClient {
       }),
       new xdr.ScMapEntry({
         key: xdr.ScVal.scvSymbol('max_fee'),
-        val: i128ToScVal(config.maxFee),
+        val: i128ToScVal(config.max_fee),
       }),
     ]);
     return this.invokeContract(
       'set_fee_config',
       [addressToScVal(signerAddress), configScVal],
+      source,
+    );
+  }
+
+  /**
+   * Set a fee exemption for a specific address. Requires an Admin signer.
+   *
+   * @param address - Address that should receive the exemption
+   * @param exemption - Generated exemption value (0 = all, 1 = transfers, 2 = mint)
+   * @param source - Admin keypair (or connected WalletAdapter)
+   */
+  async setFeeExemption(
+    address: string,
+    exemption: FeeExemption,
+    source?: Keypair,
+  ): Promise<TransactionResult> {
+    const signerAddress = this.getSignerAddress(source);
+    const exemptionScVal = nativeToScVal(exemption, {
+      type: {
+        exemption_type: ['symbol', 'u32'],
+      },
+    });
+    return this.invokeContract(
+      'set_fee_exemption',
+      [addressToScVal(signerAddress), addressToScVal(address), exemptionScVal],
       source,
     );
   }
@@ -502,10 +507,7 @@ export class bcForgeClient {
    * @param treasury - Stellar public key (`G...`) or Soroban contract ID (`C...`)
    * @param source   - Admin keypair (or connected wallet adapter)
    */
-  async setTreasury(
-    treasury: string,
-    source?: Keypair,
-  ): Promise<TransactionResult> {
+  async setTreasury(treasury: string, source?: Keypair): Promise<TransactionResult> {
     const signerAddress = this.getSignerAddress(source);
     return this.invokeContract(
       'set_treasury',
@@ -582,6 +584,47 @@ export class bcForgeClient {
   async isMetadataLocked(): Promise<boolean> {
     const result = await this.queryContract('is_metadata_locked', []);
     return scValToNative(result) as boolean;
+  }
+
+  /**
+   * Update the token name and/or symbol. Omitted fields retain their current
+   * on-chain values. The combined contract entrypoint enforces the permanent
+   * metadata lock and the caller's Admin authorization.
+   *
+   * @param name   - Optional replacement token name
+   * @param symbol - Optional replacement token symbol
+   * @param source - Admin keypair (or connected WalletAdapter)
+   * @throws {RangeError} when neither name nor symbol is provided
+   */
+  async updateMetadata(
+    name?: string,
+    symbol?: string,
+    source?: Keypair,
+  ): Promise<TransactionResult> {
+    if (name === undefined && symbol === undefined) {
+      throw new RangeError('At least one of name or symbol must be provided');
+    }
+
+    const signerAddress = this.getSignerAddress(source);
+    const nextName = name === undefined ? await this.getName() : name;
+    const nextSymbol = symbol === undefined ? await this.getSymbol() : symbol;
+
+    return this.invokeContract(
+      'update_metadata',
+      [addressToScVal(signerAddress), stringToScVal(nextName), stringToScVal(nextSymbol)],
+      source,
+    );
+  }
+
+  /**
+   * Permanently lock the token name and symbol. This operation is
+   * irreversible and requires a SuperAdmin signer.
+   *
+   * @param source - SuperAdmin keypair (or connected WalletAdapter)
+   */
+  async lockMetadata(source?: Keypair): Promise<TransactionResult> {
+    const signerAddress = this.getSignerAddress(source);
+    return this.invokeContract('lock_metadata', [addressToScVal(signerAddress)], source);
   }
 
   // ─── Initialization Verification ──────────────────────────────────────────

@@ -96,8 +96,8 @@ describe('bcForgeClient isFrozen, freeze, and unfreeze (#1650)', () => {
       const walletAdapter: WalletAdapter = {
         name: 'MockWallet',
         publicKey: walletPubKey,
-        isConnected: true,
-        connect: async () => walletPubKey,
+        connected: true,
+        connect: async () => {},
         disconnect: async () => {},
         signTransaction: async (txXdr: string) => txXdr,
       };

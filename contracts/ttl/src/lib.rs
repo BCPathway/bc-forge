@@ -31,9 +31,8 @@ fn read_recorded_live_until(env: &Env) -> u32 {
         .unwrap_or(0)
 }
 
-fn record_instance_extension(env: &Env, threshold: u32, extend_to: u32) {
+fn record_instance_extension(env: &Env, threshold: u32, extend_to: u32, stored: u32) {
     let current = env.ledger().sequence();
-    let stored = read_recorded_live_until(env);
     let remaining = stored.saturating_sub(current);
     if stored == 0 || remaining <= threshold {
         let requested = current.saturating_add(extend_to);
@@ -49,17 +48,37 @@ fn record_instance_extension(env: &Env, threshold: u32, extend_to: u32) {
 ///
 /// This extends both the current instance and contract code TTL so the contract
 /// remains available across repeated invocations.
+///
+/// On the first tracked extension (`stored == 0`), `INSTANCE_BUMP_AMOUNT - 1`
+/// is passed as the host threshold so that if the host's initial TTL is between
+/// `INSTANCE_LIFETIME_THRESHOLD` and `INSTANCE_BUMP_AMOUNT`, the host still
+/// extends to `INSTANCE_BUMP_AMOUNT` and the recorded live-until marker does
+/// not overstate remaining lifetime. Assumes `INSTANCE_BUMP_AMOUNT` does not
+/// exceed the network's `max_entry_ttl`.
 pub fn extend_instance_ttl(env: &Env) {
+    let stored = read_recorded_live_until(env);
+    let host_threshold = if stored == 0 {
+        INSTANCE_BUMP_AMOUNT.saturating_sub(1)
+    } else {
+        INSTANCE_LIFETIME_THRESHOLD
+    };
     env.storage()
         .instance()
-        .extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-    record_instance_extension(env, INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        .extend_ttl(host_threshold, INSTANCE_BUMP_AMOUNT);
+    record_instance_extension(
+        env,
+        INSTANCE_LIFETIME_THRESHOLD,
+        INSTANCE_BUMP_AMOUNT,
+        stored,
+    );
 }
 
 /// Returns the remaining ledgers until the recorded instance live-until ledger.
 ///
-/// Returns `0` before [`extend_instance_ttl`] has been called or once the
-/// recorded live-until ledger has passed.
+/// This is a lower-bound estimate assuming [`extend_instance_ttl`] is used to
+/// manage instance TTL and `INSTANCE_BUMP_AMOUNT <= max_entry_ttl`. Returns `0`
+/// before [`extend_instance_ttl`] has been called or once the recorded
+/// live-until ledger has passed.
 pub fn get_remaining_instance_ttl(env: &Env) -> u32 {
     read_recorded_live_until(env).saturating_sub(env.ledger().sequence())
 }
