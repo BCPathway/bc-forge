@@ -68,7 +68,7 @@ pub fn share_price(total_assets: i128, total_shares: i128) -> Option<i128> {
 
 /// Multiplies `a` by `b` and divides by `denominator`, rounding **down** (floor).
 ///
-/// Returns `None` if `denominator <= 0` or if intermediate arithmetic overflows.
+/// Returns `None` for invalid inputs or if the result exceeds `i128::MAX`.
 ///
 /// # Mathematical Definition
 /// $$\lfloor \frac{a \times b}{\text{denominator}} \rfloor$$
@@ -78,18 +78,33 @@ pub fn mul_div_down(a: i128, b: i128, denominator: i128) -> Option<i128> {
         return None;
     }
 
-    // Attempt direct checked multiplication
     if let Some(product) = a.checked_mul(b) {
         return Some(product / denominator);
     }
 
-    // Handle large numbers without overflow using 256-bit equivalent or quotient-remainder decomposition
-    // a * b / d = (a / d) * b + ((a % d) * b) / d
-    let q = a / denominator;
-    let r = a % denominator;
-    let term1 = q.checked_mul(b)?;
-    let term2 = r.checked_mul(b)? / denominator;
-    term1.checked_add(term2)
+    let whole = (a / denominator).checked_mul(b)?;
+    let addend = (a % denominator) as u128;
+    let divisor = denominator as u128;
+    let mut quotient = 0i128;
+    let mut remainder = 0;
+    // Scan the multiplier's bits without constructing the wide product.
+    // Each remainder operation adds two values smaller than divisor <= i128::MAX.
+    for bit in (0..i128::BITS - b.leading_zeros()).rev() {
+        quotient = quotient.checked_mul(2)?;
+        remainder *= 2;
+        if remainder >= divisor {
+            remainder -= divisor;
+            quotient = quotient.checked_add(1)?;
+        }
+        if (b >> bit) & 1 != 0 {
+            remainder += addend;
+            if remainder >= divisor {
+                remainder -= divisor;
+                quotient = quotient.checked_add(1)?;
+            }
+        }
+    }
+    whole.checked_add(quotient)
 }
 
 /// Multiplies `a` by `b` and divides by `denominator`, rounding **up** (ceil).
@@ -160,6 +175,37 @@ mod tests {
         assert_eq!(mul_div_down(100, 100, -5), None);
         assert_eq!(mul_div_down(-100, 100, 50), None);
         assert_eq!(mul_div_down(100, -100, 50), None);
+    }
+
+    #[test]
+    fn test_mul_div_down_checks_the_wide_result() {
+        assert_eq!(
+            mul_div_down(i128::MAX, i128::MAX, i128::MAX),
+            Some(i128::MAX)
+        );
+        assert_eq!(mul_div_down(i128::MAX, i128::MAX, i128::MAX - 1), None);
+    }
+
+    #[test]
+    fn test_wide_conversions_round_down_near_the_limit() {
+        for delta in 0..128 {
+            let d = i128::MAX - delta;
+            let input = d - 1 - delta;
+            let other = d - 2;
+            let lesser_total = other - VIRTUAL_OFFSET;
+            let greater_total = d - VIRTUAL_OFFSET;
+            // (d - 1 - delta) * (d - 2) / d has remainder 2 * (1 + delta).
+            let expected = input - 2;
+            assert_eq!(mul_div_down(input, other, d), Some(expected));
+            assert_eq!(
+                convert_to_shares(input, lesser_total, greater_total),
+                Some(expected)
+            );
+            assert_eq!(
+                convert_to_assets(input, greater_total, lesser_total),
+                Some(expected)
+            );
+        }
     }
 
     #[test]
