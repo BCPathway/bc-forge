@@ -46,6 +46,7 @@ fn admin_locks_balance_and_emits_event_without_changing_accounting() {
     mint(&env, &client, &admin, &user, 1_000);
     let supply = client.supply();
 
+    assert_eq!(client.get_lockup(&user), None);
     client.lock_tokens(&admin, &user, &400, &200);
 
     // `env.events().all()` only contains the latest invocation, so read the
@@ -66,15 +67,14 @@ fn admin_locks_balance_and_emits_event_without_changing_accounting() {
 
     assert_eq!(client.balance(&user), 1_000);
     assert_eq!(client.supply(), supply);
-    env.as_contract(&client.address, || {
-        assert_eq!(
-            BcForgeToken::read_lockup(&env, &user),
-            Some(LockupState {
-                amount: 400,
-                unlock_timestamp: 200
-            })
-        );
-    });
+    assert_eq!(
+        client.get_lockup(&user),
+        Some(LockupState {
+            amount: 400,
+            unlock_timestamp: 200
+        })
+    );
+    assert!(env.auths().is_empty());
 }
 
 #[test]
@@ -153,6 +153,7 @@ fn holder_withdraws_expired_lock_without_changing_accounting() {
     mint(&env, &client, &admin, &user, 100);
     client.lock_tokens(&admin, &user, &40, &50);
     env.ledger().set_timestamp(50);
+    assert!(client.get_lockup(&user).is_some());
     client.withdraw_locked(&user);
 
     let events = env.events().all();
@@ -169,9 +170,7 @@ fn holder_withdraws_expired_lock_without_changing_accounting() {
 
     assert_eq!(client.balance(&user), 100);
     assert_eq!(client.supply(), 100);
-    env.as_contract(&client.address, || {
-        assert_eq!(BcForgeToken::read_lockup(&env, &user), None)
-    });
+    assert_eq!(client.get_lockup(&user), None);
     assert_eq!(
         client.try_withdraw_locked(&user),
         Err(Ok(TokenError::LockupNotFound))

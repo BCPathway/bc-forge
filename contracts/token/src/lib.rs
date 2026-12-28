@@ -935,6 +935,12 @@ impl BcForgeToken {
         Ok(())
     }
 
+    /// Returns the holder's lock amount and unlock timestamp until they withdraw the lock.
+    pub fn get_lockup(env: Env, user: Address) -> Option<LockupState> {
+        Self::extend_instance_ttl_for_call(&env);
+        Self::read_lockup(&env, &user)
+    }
+
     /// Initializes the token contract.
     ///
     /// Sets the admin address, decimals, name, and symbol.
