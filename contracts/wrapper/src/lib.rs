@@ -20,6 +20,8 @@ pub mod math;
 
 #[cfg(test)]
 mod test;
+#[cfg(test)]
+mod test_fuzz;
 
 use bc_forge_admin as admin;
 use bc_forge_ttl as ttl;

@@ -93,12 +93,15 @@ jobs:
       # 89.35% (2627/2940 lines, measured with cargo-tarpaulin 0.37.4 with
       # the e2e crate excluded). bc-forge-e2e-tests is excluded because the
       # suite targets the Stellar testnet and is not unit-runnable in CI.
+      # The wrapper runs 10,000 host-backed sequences; allow the instrumented
+      # test process to finish without reducing cases or coverage thresholds.
       # Coverage reports are emitted as Cobertura XML and LCOV and uploaded
       # to Codecov below, where patch (diff) coverage is also enforced.
       - name: Run coverage (Tarpaulin, gated)
         run: |
           cargo tarpaulin --workspace \
             --exclude bc-forge-e2e-tests \
+            --timeout 1800 \
             --fail-under 85 \
             --out Html \
             --out Xml \
