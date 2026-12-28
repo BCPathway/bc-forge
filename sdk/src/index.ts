@@ -112,6 +112,28 @@ export {
 } from './apy';
 export type { ApyOptions, ApyResult, ApySnapshot, CompoundingFrequency, YieldWindow } from './apy';
 
+// Indexer REST client (#1654)
+export { IndexerClient, IndexerApiError } from './indexerClient';
+export type {
+  IndexerClientConfig,
+  IndexerTokenProvider,
+  IndexerRequestOptions,
+  IndexerPage,
+  IndexerPaginationParams,
+  IndexerLedgerRangeParams,
+  IndexerTimeRangeParams,
+  IndexerEventQuery,
+  IndexerHoldersQuery,
+  IndexerSupplyHistoryQuery,
+  IndexerMintRow,
+  IndexerTransferRow,
+  IndexerBurnRow,
+  IndexerHolderRow,
+  IndexerSupplyPointRow,
+  IndexerStats,
+  IndexerHealthStatus,
+} from './indexerClient';
+
 // ─── Generated Contract Bindings (#926) ──────────────────────────────────────
 // Auto-generated TypeScript bindings from `stellar contract bindings typescript`.
 // Re-run with: npm run generate:bindings

@@ -63,12 +63,24 @@ export class bcForgeClient {
     return { success: true, hash: "mock-pause" };
   }
 
+  async getName(): Promise<string> {
+    return "Mock Token";
+  }
+
+  async getSymbol(): Promise<string> {
+    return "MOCK";
+  }
+
   async getDecimals(): Promise<number> {
     return 7;
   }
 
   async getBalance(_address: string): Promise<bigint> {
     return 0n;
+  }
+
+  async getTotalSupply(): Promise<bigint> {
+    return 1_000_000n;
   }
 
   async getMaxSupply(): Promise<bigint | null> {
@@ -106,6 +118,14 @@ export class bcForgeClient {
 
   async isFrozen(_account: string): Promise<boolean> {
     return false;
+  }
+
+  async freeze(_account: string, _source?: unknown): Promise<TransactionResult> {
+    return { success: true, hash: "mock-freeze" };
+  }
+
+  async unfreeze(_account: string, _source?: unknown): Promise<TransactionResult> {
+    return { success: true, hash: "mock-unfreeze" };
   }
 
   async transfer(

@@ -196,6 +196,13 @@ export class TokenCannotFreezeReserveError extends ContractError {
   }
 }
 
+export class TokenUnauthorizedError extends UnauthorizedError {
+  constructor(rawMessage?: string) {
+    super(rawMessage, 'TOKEN_UNAUTHORIZED', 31, 'Caller lacks the required token role or authorization', 'token-unauthorized');
+    this.name = 'TokenUnauthorizedError';
+  }
+}
+
 export class TokenMetadataImmutableError extends ContractError {
   constructor(rawMessage?: string) {
     super('TOKEN_METADATA_IMMUTABLE', 32, 'Token name and symbol have been permanently locked', 'token-metadata-immutable', 'token', rawMessage);
@@ -394,6 +401,7 @@ const TOKEN_ERROR_MAP: Record<number, new (msg?: string) => ContractError> = {
   17: TokenUnknownTokenError,
   24: TokenAccountFrozenError,
   30: TokenCannotFreezeReserveError,
+  31: TokenUnauthorizedError,
   32: TokenMetadataImmutableError,
 };
 

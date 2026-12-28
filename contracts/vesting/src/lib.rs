@@ -122,6 +122,8 @@ pub enum VestingError {
     UnauthorizedBeneficiaryTransfer = 18,
     /// The new beneficiary is the zero address.
     InvalidBeneficiary = 19,
+    /// Summing milestone amounts overflowed i128 (#1732).
+    MilestoneAmountOverflow = 20,
 }
 
 #[contract]
@@ -211,14 +213,21 @@ impl VestingContract {
     /// the floor: the holder can claim the greater of the linear curve and
     /// the sum of passed tranches, clamped to the schedule total, so a
     /// milestone can accelerate but never over-release.
-    fn vested_amount(env: &Env, schedule: &StoredVestingSchedule, current_ledger: u32) -> i128 {
+    ///
+    /// Returns `Err(MilestoneAmountOverflow)` if summing unlocked milestone
+    /// amounts overflows `i128` (#1732).
+    fn vested_amount(
+        env: &Env,
+        schedule: &StoredVestingSchedule,
+        current_ledger: u32,
+    ) -> Result<i128, VestingError> {
         let effective_ledger = match schedule.revoked_at_ledger {
             Some(revoked_at) if revoked_at < current_ledger => revoked_at,
             _ => current_ledger,
         };
 
         if effective_ledger < schedule.schedule.cliff_ledger {
-            return 0;
+            return Ok(0);
         }
 
         let linear = Self::linear_vested_amount(schedule, effective_ledger);
@@ -227,16 +236,18 @@ impl VestingContract {
         for i in 0..milestones.len() {
             let m = milestones.get(i).expect("index in range");
             if m.unlock_ledger <= effective_ledger {
-                milestone_total += m.amount;
+                milestone_total = milestone_total
+                    .checked_add(m.amount)
+                    .ok_or(VestingError::MilestoneAmountOverflow)?;
             }
         }
 
         let vested = linear.max(milestone_total);
-        if vested > schedule.schedule.total_amount {
+        Ok(if vested > schedule.schedule.total_amount {
             schedule.schedule.total_amount
         } else {
             vested
-        }
+        })
     }
 
     fn read_milestones(env: &Env, schedule_id: u64) -> soroban_sdk::Vec<Milestone> {
@@ -252,8 +263,13 @@ impl VestingContract {
             .set(&DataKey::Milestones(schedule_id), milestones);
     }
 
-    fn claimable_amount(env: &Env, schedule: &StoredVestingSchedule, current_ledger: u32) -> i128 {
-        Self::vested_amount(env, schedule, current_ledger) - schedule.schedule.released_amount
+    fn claimable_amount(
+        env: &Env,
+        schedule: &StoredVestingSchedule,
+        current_ledger: u32,
+    ) -> Result<i128, VestingError> {
+        Ok(Self::vested_amount(env, schedule, current_ledger)?
+            - schedule.schedule.released_amount)
     }
 
     fn token_client(env: &Env) -> BcForgeTokenClient<'_> {
@@ -327,7 +343,7 @@ impl VestingContract {
             return Err(VestingError::AlreadyRevoked);
         }
 
-        let vested = Self::vested_amount(env, &stored, current_ledger);
+        let vested = Self::vested_amount(env, &stored, current_ledger)?;
         let unvested = stored.schedule.total_amount - vested;
         stored.revoked_at_ledger = Some(current_ledger);
         Self::write_schedule(env, schedule_id, &stored);
@@ -485,7 +501,7 @@ impl VestingContract {
             for index in 0..schedule_ids.len() {
                 let schedule_id = schedule_ids.get(index).expect("schedule id should exist");
                 let mut stored = Self::read_schedule(&env, schedule_id)?;
-                let claimable = Self::claimable_amount(&env, &stored, current_ledger);
+                let claimable = Self::claimable_amount(&env, &stored, current_ledger)?;
                 if claimable > 0 {
                     stored.schedule.released_amount += claimable;
                     total_to_release += claimable;
@@ -610,7 +626,10 @@ impl VestingContract {
                 schedule_id,
                 schedule: stored.schedule.clone(),
                 start_ledger: stored.start_ledger,
-                claimable_amount: Self::claimable_amount(&env, &stored, current_ledger),
+                claimable_amount: Self::panic_on_err(
+                    &env,
+                    Self::claimable_amount(&env, &stored, current_ledger),
+                ),
                 revoked: stored.revoked_at_ledger.is_some(),
             });
         }
@@ -659,7 +678,9 @@ impl VestingContract {
                     return Err(VestingError::MilestonesNotSorted);
                 }
                 prev_ledger = m.unlock_ledger;
-                total += m.amount;
+                total = total
+                    .checked_add(m.amount)
+                    .ok_or(VestingError::MilestoneAmountOverflow)?;
             }
             if total > stored.schedule.total_amount {
                 return Err(VestingError::MilestoneTotalExceedsTotal);
@@ -790,7 +811,7 @@ impl VestingContract {
                 if current_ledger < stored.schedule.cliff_ledger {
                     return Err(VestingError::CliffNotReached);
                 }
-                let claimable = Self::claimable_amount(&env, &stored, current_ledger);
+                let claimable = Self::claimable_amount(&env, &stored, current_ledger)?;
                 if claimable > 0 {
                     stored.schedule.released_amount += claimable;
                     total_to_release += claimable;
