@@ -1,0 +1,4 @@
+# Keep the target and linker platform-neutral for CI. If MinGW reports
+# "export ordinal too large", use the MSVC toolchain for host tests:
+# cargo +1.96.0-x86_64-pc-windows-msvc test --locked -p bc-forge-wrapper
+# See CONTRIBUTING.md for toolchain setup and the WSL alternative.
