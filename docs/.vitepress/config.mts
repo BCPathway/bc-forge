@@ -47,6 +47,7 @@ export default {
       {
         text: 'Security & Audit',
         items: [
+          { text: 'Protocol Security Model', link: '/SECURITY_MODEL' },
           { text: 'Audit Readiness', link: '/AUDIT_READINESS' },
           { text: 'Bug Bounty', link: '/BUG_BOUNTY' },
           { text: 'Traceability Matrix', link: '/TRACEABILITY' },
