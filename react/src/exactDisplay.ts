@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Exact base-unit helpers for issues #1615 and reduced-motion styling for
  * #1619. Kept pure so they can be unit-tested without a browser.

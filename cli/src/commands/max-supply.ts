@@ -1,11 +1,55 @@
 // SPDX-License-Identifier: MIT
 import { Command } from "commander";
-import { bcForgeClient, BigInt as _unused, Keypair, StrKey } from "@bc-forge/sdk";
+import { Keypair } from "@stellar/stellar-sdk";
+import { bcForgeClient, type TransactionResult } from "@bc-forge/sdk";
 import { addNetworkOptions } from "../network.js";
 import { getSecretKey } from "../utils/config.js";
 import { resolveContractIdOption } from "../utils/registry.js";
 import logger from "../utils/logger.js";
-import { checkMainnetAdmin } from "../utils/mainnet-guard.js";
+import {
+  checkMainnetAdmin,
+  type MainnetGuardOptions,
+  type MainnetGuardResult,
+} from "../utils/mainnet-guard.js";
+import { parseBaseUnitsAmount } from "../utils/amount.js";
+
+export interface SupplyCapWriteClient {
+  getMaxSupply(): Promise<bigint | null>;
+  setMaxSupply(maxSupply: bigint, source?: Keypair): Promise<TransactionResult>;
+}
+
+export async function runMaxSupplyShow(params: {
+  client: Pick<SupplyCapWriteClient, "getMaxSupply">;
+}): Promise<{ maxSupply: bigint | null }> {
+  const maxSupply = await params.client.getMaxSupply();
+  return { maxSupply };
+}
+
+export async function runMaxSupplySet(params: {
+  client: Pick<SupplyCapWriteClient, "setMaxSupply">;
+  amount: string;
+  networkPassphrase: string;
+  secretKey: string;
+  forceSingleSigner?: boolean;
+  guard?: (opts: MainnetGuardOptions) => Promise<MainnetGuardResult>;
+}): Promise<{ maxSupply: bigint; success: boolean; hash: string }> {
+  const maxSupply = parseBaseUnitsAmount(params.amount);
+  const keypair = Keypair.fromSecret(params.secretKey);
+  const guardFn = params.guard ?? checkMainnetAdmin;
+  const guardResult = await guardFn({
+    networkPassphrase: params.networkPassphrase,
+    admin: keypair.publicKey(),
+    forceSingleSigner: params.forceSingleSigner,
+    interactive: false,
+  });
+  if (!guardResult.allowed) {
+    throw new Error(
+      guardResult.reason ?? "Max supply update rejected by mainnet guard."
+    );
+  }
+  const tx = await params.client.setMaxSupply(maxSupply, keypair);
+  return { maxSupply, success: tx.success, hash: tx.hash };
+}
 
 function parseBigInt(text: string): bigint | null {
   const trimmed = text.trim();
@@ -129,7 +173,7 @@ function createSetCommand(): Command {
           interactive: false,
         });
         if (!guard.allowed) {
-          logger.error(guard.reason);
+          logger.error(guard.reason ?? "Max supply update rejected by mainnet guard.");
           process.exitCode = 1;
           return;
         }

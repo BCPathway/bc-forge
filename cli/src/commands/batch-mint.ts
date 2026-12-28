@@ -53,7 +53,12 @@ export function createBatchMintCommand(): Command {
       "--recipient <address:amount>",
       "Recipient public key or address-book name, and amount (repeatable)",
       (value: string, previous: BatchMintRecipient[]) => {
-        previous.push(parseRecipientSpec(value));
+        const parsed = parseRecipientSpec(value);
+        const accounts = loadAccounts();
+        previous.push({
+          to: resolveAccount(parsed.to, accounts),
+          amount: parsed.amount,
+        });
         return previous;
       },
       [] as BatchMintRecipient[],

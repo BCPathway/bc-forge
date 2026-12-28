@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * #1625: client-side vested amount calculation must match the contract's
  * integer math at schedule boundaries. This helper exposes the same clamp

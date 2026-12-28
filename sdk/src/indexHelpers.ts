@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Pure helpers for issues #1620, #1627, #1631, #1632.
  */

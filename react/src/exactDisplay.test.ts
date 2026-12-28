@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { describe, expect, it } from 'vitest';
 import { formatBaseUnits, motionClass, NARROW_RECEIPT_CLASS, parseToBaseUnits, VESTING_DECODE_FIELDS } from './exactDisplay';
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Read-only projections for issues #1630, #1635, #1636, #1637.
  * All helpers are pure so they can be tested without a running indexer.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import React, { useMemo, useState } from 'react';
 
 export type YieldHorizon = '7d' | '30d' | '1y' | '5y';

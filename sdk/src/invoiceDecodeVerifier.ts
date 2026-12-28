@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * #1623: decodes invoice ScVal XDR through the SDK client and asserts the
  * fields that must match the Rust-generated contract output.

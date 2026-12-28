@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { Keypair, TransactionBuilder } from '@stellar/stellar-sdk';
 
 /**
