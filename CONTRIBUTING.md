@@ -138,6 +138,10 @@ All Rust and TypeScript source files in monitored trees must include an SPDX lic
 
 - Follow standard Rust formatting: `cargo fmt --all` (also applied to staged `.rs` files by the pre-commit hook)
 - Pass all clippy lints: `cargo clippy --all-targets -- -D warnings` (CI only; not a pre-commit hook, because clippy is too slow to run on every commit)
+- Name new `#[contracterror]` enums with an `Error` suffix and use descriptive
+  PascalCase variant names, such as `InvalidAmount` or `InvoiceNotFound`.
+  Document what triggers each variant using Rustdoc. Do not rename existing
+  variants or change their numeric codes as part of a documentation cleanup.
 - Add NatSpec-style doc comments to all public functions:
 
 ```rust

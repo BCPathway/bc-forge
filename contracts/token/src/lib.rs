@@ -193,6 +193,7 @@ pub struct StorageInfo {
     pub instance_keys: u32,
 }
 
+/// Errors returned by the token contract.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[contracterror]
 #[repr(u32)]
@@ -217,7 +218,9 @@ pub enum TokenError {
     FeeExemptionNotFound = 9,
     /// Minting would exceed the configured maximum supply.
     MaxSupplyExceeded = 10,
+    /// The contract or selected operation is already paused.
     AlreadyPaused = 11,
+    /// The contract or selected operation is not paused and cannot be unpaused.
     NotPaused = 12,
     /// Batch operations list exceeds maximum allowed cap (8).
     BatchTooLarge = 13,
