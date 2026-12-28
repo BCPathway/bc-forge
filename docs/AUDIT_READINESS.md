@@ -66,8 +66,13 @@ The following workspace crates are in scope for audit:
 ### Vesting Contract (`contracts/vesting/src/lib.rs`)
 - **Token Movement**:
   - `create_vesting`
+  - `create_vesting_batch` (admin only; atomically funds 1 to 50 schedules)
   - `release`
+  - `claim_on_behalf_of`
   - `revoke`
+- **Emergency Pause**:
+  - `pause` and `unpause` (pauser authorization required)
+  - While `is_paused` is true, `release` and `claim_on_behalf_of` return `ContractPaused`.
 
 ### Flash Loan Guard (`contracts/flash_loan_guard/src/lib.rs`)
 - **Same-ledger guard** (caller must authorize the address they pass; there is no admin):
