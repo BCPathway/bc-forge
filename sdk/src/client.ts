@@ -69,8 +69,8 @@ import {
   SimulationError,
   RPCError,
   SignerRequiredError,
-  TokenFeeNotConfiguredError,
   ContractError,
+  TokenFeeNotConfiguredError,
   parseContractError,
 } from './errors';
 
@@ -379,8 +379,12 @@ export class bcForgeClient {
     maxSupply: bigint,
     source?: Keypair,
   ): Promise<TransactionResult> {
+    const I128_MAX = (1n << 127n) - 1n;
     if (maxSupply < 0n) {
       throw new Error('Max supply cannot be negative');
+    }
+    if (maxSupply > I128_MAX) {
+      throw new Error('Max supply exceeds maximum i128 value');
     }
     const signerAddress = this.getSignerAddress(source);
     return this.invokeContract(
@@ -416,15 +420,39 @@ export class bcForgeClient {
    * @param source - Admin keypair (or connected WalletAdapter)
    */
   async setFeeConfig(config: FeeConfig, source?: Keypair): Promise<TransactionResult> {
+    if (config.base_fee < 0n) {
+      throw new Error('Base fee cannot be negative');
+    }
+    if (config.max_fee < 0n) {
+      throw new Error('Max fee cannot be negative');
+    }
+    if (
+      !Number.isInteger(config.complexity_multiplier) ||
+      config.complexity_multiplier < 0 ||
+      config.complexity_multiplier > 0xffffffff
+    ) {
+      throw new Error('Complexity multiplier must be an unsigned 32-bit integer');
+    }
     const signerAddress = this.getSignerAddress(source);
-    const configScVal = nativeToScVal(config, {
-      type: {
-        base_fee: ['symbol', 'i128'],
-        complexity_multiplier: ['symbol', 'u32'],
-        enabled: ['symbol', null],
-        max_fee: ['symbol', 'i128'],
-      },
-    });
+    // Soroban #[contracttype] struct fields are encoded as a map sorted alphabetically by field name.
+    const configScVal = xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol('base_fee'),
+        val: i128ToScVal(config.base_fee),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol('complexity_multiplier'),
+        val: u32ToScVal(config.complexity_multiplier),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol('enabled'),
+        val: xdr.ScVal.scvBool(Boolean(config.enabled)),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol('max_fee'),
+        val: i128ToScVal(config.max_fee),
+      }),
+    ]);
     return this.invokeContract(
       'set_fee_config',
       [addressToScVal(signerAddress), configScVal],
@@ -453,6 +481,37 @@ export class bcForgeClient {
     return this.invokeContract(
       'set_fee_exemption',
       [addressToScVal(signerAddress), addressToScVal(address), exemptionScVal],
+      source,
+    );
+  }
+
+  /**
+   * Get the configured fee treasury address, or `null` when no treasury
+   * has been configured on the contract (`TokenFeeNotConfiguredError`).
+   */
+  async getTreasury(): Promise<string | null> {
+    try {
+      const result = await this.queryContract('get_treasury', []);
+      return scValToNative(result) as string;
+    } catch (error: unknown) {
+      if (error instanceof TokenFeeNotConfiguredError) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Set the treasury address that receives collected fees (Admin-only).
+   *
+   * @param treasury - Stellar public key (`G...`) or Soroban contract ID (`C...`)
+   * @param source   - Admin keypair (or connected wallet adapter)
+   */
+  async setTreasury(treasury: string, source?: Keypair): Promise<TransactionResult> {
+    const signerAddress = this.getSignerAddress(source);
+    return this.invokeContract(
+      'set_treasury',
+      [addressToScVal(signerAddress), addressToScVal(treasury)],
       source,
     );
   }

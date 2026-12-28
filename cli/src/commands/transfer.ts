@@ -1,11 +1,64 @@
 // SPDX-License-Identifier: MIT
 import { Command } from "commander";
-import { bcForgeClient, Keypair, StrKey } from "@bc-forge/sdk";
+import { Keypair, StrKey } from "@stellar/stellar-sdk";
+import { bcForgeClient, type TransactionResult } from "@bc-forge/sdk";
 import { addNetworkOptions } from "../network.js";
 import { getSecretKey } from "../utils/config.js";
 import { resolveContractIdOption } from "../utils/registry.js";
 import logger from "../utils/logger.js";
-import { checkMainnetAdmin } from "../utils/mainnet-guard.js";
+import {
+  checkMainnetAdmin,
+  type MainnetGuardOptions,
+  type MainnetGuardResult,
+} from "../utils/mainnet-guard.js";
+import { parseTokenAmount } from "../utils/amount.js";
+
+export interface TransferCapableClient {
+  getDecimals(): Promise<number>;
+  transfer(
+    from: string,
+    to: string,
+    amount: bigint,
+    source?: Keypair
+  ): Promise<TransactionResult>;
+}
+
+export async function runTransfer(params: {
+  client: TransferCapableClient;
+  recipient: string;
+  amount: string;
+  networkPassphrase: string;
+  secretKey: string;
+  forceSingleSigner?: boolean;
+  guard?: (opts: MainnetGuardOptions) => Promise<MainnetGuardResult>;
+}): Promise<{
+  from: string;
+  recipient: string;
+  amount: bigint;
+  success: boolean;
+  hash: string;
+}> {
+  const recipient = params.recipient.trim();
+  if (!StrKey.isValidEd25519PublicKey(recipient)) {
+    throw new Error(`Invalid recipient address: ${params.recipient}`);
+  }
+  const decimals = await params.client.getDecimals();
+  const baseUnits = parseTokenAmount(params.amount, decimals);
+  const keypair = Keypair.fromSecret(params.secretKey);
+  const from = keypair.publicKey();
+  const guardFn = params.guard ?? checkMainnetAdmin;
+  const guardResult = await guardFn({
+    networkPassphrase: params.networkPassphrase,
+    admin: from,
+    forceSingleSigner: params.forceSingleSigner,
+    interactive: false,
+  });
+  if (!guardResult.allowed) {
+    throw new Error(guardResult.reason ?? "Transfer aborted by mainnet guard.");
+  }
+  const tx = await params.client.transfer(from, recipient, baseUnits, keypair);
+  return { from, recipient, amount: baseUnits, success: tx.success, hash: tx.hash };
+}
 
 function parsePositiveInteger(text: string): bigint | null {
   const trimmed = text.trim();
@@ -89,7 +142,7 @@ export function createTransferCommand(): Command {
           interactive: false,
         });
         if (!guard.allowed) {
-          logger.error(guard.reason);
+          logger.error(guard.reason ?? "Transfer aborted by mainnet guard.");
           process.exitCode = 1;
           return;
         }

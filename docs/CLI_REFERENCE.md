@@ -814,3 +814,63 @@ Revoke spender's allowance from owner
 | `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
 | `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
 | `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+## `bc-forge fee`
+
+Show or set token fee configuration and treasury address
+
+**Usage:** `bc-forge fee`
+
+### `bc-forge fee show`
+
+Show the configured token fee parameters and treasury address
+
+**Usage:** `bc-forge fee show [options]`
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--contract-id <id>` | Token contract ID, or a deployment alias for the selected network | no |  |
+| `--json` | Emit machine-readable JSON output | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+### `bc-forge fee set`
+
+Set token fee configuration parameters and/or treasury address
+
+**Usage:** `bc-forge fee set [options]`
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--base-fee <amount>` | Base fee amount in base units (non-negative integer) | no |  |
+| `--complexity-multiplier <multiplier>` | Complexity multiplier applied to operation fee (u32) | no |  |
+| `--max-fee <amount>` | Maximum fee cap in base units (non-negative integer) | no |  |
+| `--enabled` | Enable fee charging (default when setting fee parameters) | no |  |
+| `--disabled` | Disable fee charging | no |  |
+| `--treasury <address>` | Treasury address (G... public key, C... contract ID, or address-book name) | no |  |
+| `--contract-id <id>` | Token contract ID, or a deployment alias for the selected network | no |  |
+| `--source <secret>` | Admin secret key (or set STELLAR_SECRET_KEY) | no |  |
+| `--force-single-signer-unsecure` | Bypass single-signer mainnet confirmation | no | `false` |
+| `--json` | Emit machine-readable JSON output | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+## `bc-forge balance`
+
+Look up the token balance for a Stellar address (read-only)
+
+**Usage:** `bc-forge balance <address> [options]`
+
+| Argument | Description | Required |
+| --- | --- | --- |
+| `address` | Stellar public key (G...), contract ID (C...), or address-book name | yes |
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--contract-id <id>` | Token contract ID, or a deployment alias for the selected network | no |  |
+| `--json` | Print the balance result as JSON on stdout | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
