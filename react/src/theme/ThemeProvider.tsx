@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /**
- * Theme provider: light / dark / system colour-scheme management (#1141).
+ * Theme provider: light / dark / high-contrast / system colour preferences.
  *
  * This module owns four things, and they are deliberately kept together:
  *
@@ -26,16 +26,23 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
-import { cssVariablesFor } from "../theme";
+import { cssVariablesFor, type ColorScheme } from "../theme";
 
 /**
  * The preference a consumer stores: an explicit choice, or `'system'` to defer
  * to `prefers-color-scheme`.
  */
-export type Theme = "light" | "dark" | "system";
+export type Theme = ResolvedTheme | "system";
 
 /** The concrete scheme actually applied to the document. Never `'system'`. */
-export type ResolvedTheme = "light" | "dark";
+export type ResolvedTheme = ColorScheme;
+
+const THEME_OPTIONS = {
+  system: "System",
+  light: "Light",
+  dark: "Dark",
+  "high-contrast": "High contrast",
+} as const satisfies Record<Theme, string>;
 
 /** `localStorage` key used when {@link ThemeProviderProps.storageKey} is unset. */
 export const DEFAULT_THEME_STORAGE_KEY = "bc-forge-theme";
@@ -50,8 +57,8 @@ export const THEME_ATTRIBUTE = "data-theme";
 
 /** Narrows an unknown stored value to a {@link Theme}, or `null` if invalid. */
 function parseTheme(value: string | null | undefined): Theme | null {
-  return value === "light" || value === "dark" || value === "system"
-    ? value
+  return value && Object.prototype.hasOwnProperty.call(THEME_OPTIONS, value)
+    ? (value as Theme)
     : null;
 }
 
@@ -170,7 +177,7 @@ export function createThemeScript(
   const storageKey = JSON.stringify(
     options.storageKey ?? DEFAULT_THEME_STORAGE_KEY,
   );
-  return `(function(){try{var k=${storageKey};var p=window.localStorage.getItem(k);if(p!=="light"&&p!=="dark"&&p!=="system"){p="system"}var d=p==="dark"||(p==="system"&&typeof window.matchMedia==="function"&&window.matchMedia("(prefers-color-scheme: dark)").matches);var e=document.documentElement;e.classList.toggle("dark",d);e.setAttribute("data-theme",d?"dark":"light");e.style.colorScheme=d?"dark":"light"}catch(_){}})();`;
+  return `(function(){try{var k=${storageKey};var p=window.localStorage.getItem(k);if(p!=="light"&&p!=="dark"&&p!=="high-contrast"&&p!=="system"){p="system"}var d=p==="dark"||(p==="system"&&typeof window.matchMedia==="function"&&window.matchMedia("(prefers-color-scheme: dark)").matches);var e=document.documentElement;e.classList.toggle("dark",d);e.setAttribute("data-theme",p==="high-contrast"?p:d?"dark":"light");e.style.colorScheme=d?"dark":"light"}catch(_){}})();`;
 }
 
 // ─── DOM application ────────────────────────────────────────────────────────
@@ -209,7 +216,7 @@ function applyTheme(
 
   element.classList.toggle(DARK_CLASS, resolved === "dark");
   element.setAttribute(THEME_ATTRIBUTE, resolved);
-  element.style.colorScheme = resolved;
+  element.style.colorScheme = resolved === "dark" ? "dark" : "light";
 
   for (const [name, value] of Object.entries(variables)) {
     previousVariables.set(name, element.style.getPropertyValue(name));
@@ -301,7 +308,7 @@ export interface ThemeProviderProps {
 }
 
 /**
- * Provides the light/dark/system colour scheme to the tree and keeps the root
+ * Provides the chosen colour scheme to the tree and keeps the root
  * `<html>` element in sync with it (#1141).
  *
  * Behaviour, in the order it matters:
@@ -311,7 +318,7 @@ export interface ThemeProviderProps {
  *   - `'system'` resolves through `matchMedia('(prefers-color-scheme: dark)')`
  *     and **keeps listening**, so flipping the OS theme re-themes the page
  *     without a reload;
- *   - an explicit `light`/`dark` choice is written back to `localStorage` and
+ *   - an explicit `light`/`dark`/`high-contrast` choice is written to `localStorage` and
  *     stops following the OS until the user returns to `'system'`;
  *   - a `storage` event from another tab is adopted, so every open tab stays in
  *     sync;
@@ -436,6 +443,34 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
  */
 export function useTheme(): ThemeContextValue {
   return useContext(ThemeContext);
+}
+
+/** A labelled native setting for all theme preferences. */
+export function ThemeSelect(): React.ReactElement {
+  const { theme, setTheme } = useTheme();
+  return (
+    <label>
+      Color theme{" "}
+      <select
+        value={theme}
+        onChange={(event) => {
+          const next = parseTheme(event.currentTarget.value);
+          if (next) setTheme(next);
+        }}
+        style={{
+          color: "var(--bc-text)",
+          backgroundColor: "var(--bc-surface)",
+          border: "1px solid var(--bc-border)",
+        }}
+      >
+        {Object.entries(THEME_OPTIONS).map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 }
 
 /** Props accepted by {@link ThemeScript}. */

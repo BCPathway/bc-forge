@@ -3,8 +3,7 @@ import React from "react";
 import {
   BcForgeProvider,
   WalletProvider,
-  ThemeProvider,
-  useTheme,
+  ThemeSelect,
   ConnectWallet,
   MintScreen,
   TransferScreen,
@@ -46,38 +45,7 @@ function buildRoutes(config: DemoConfig): Record<string, React.ReactNode> {
   };
 }
 
-/**
- * Light / dark switch driven by the shared {@link ThemeProvider} (#1141).
- *
- * The label is explicit about the *action* (`Switch to dark`) so it is not
- * ambiguous to read, and the `data-testid` keeps it addressable from the
- * Playwright suite.
- */
-const ThemeToggle: React.FC = () => {
-  const { resolvedTheme, toggleTheme } = useTheme();
-  const next = resolvedTheme === "dark" ? "light" : "dark";
-
-  return (
-    <button
-      type="button"
-      data-testid="theme-toggle"
-      onClick={toggleTheme}
-      className="rounded-glass border border-[var(--bc-border)] bg-[var(--bc-surface)] px-3 py-1.5 text-caption font-semibold text-[var(--bc-text)] hover:bg-[var(--bc-brand-primary-subtle)]"
-    >
-      Switch to {next}
-    </button>
-  );
-};
-
-/**
- * Demo shell.
- *
- * `ThemeProvider` is mounted outside `BcForgeProvider` on purpose: the colour
- * scheme is a presentation concern that must apply to the page itself (the
- * `<html>` class and the `--bc-*` custom properties the Tailwind layer in
- * `src/index.css` reads), and it must be available even if the chain
- * configuration is broken.
- */
+/** Demo shell. The theme provider is mounted separately from the chain providers. */
 export const App: React.FC = () => {
   const route = useHashRoute();
 
@@ -108,6 +76,7 @@ export const App: React.FC = () => {
           }}
         >
           <h1>bc-forge React Demo</h1>
+          <ThemeSelect />
           <Nav />
           <hr />
           <main data-testid="screen-container">{content}</main>

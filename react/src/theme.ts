@@ -29,6 +29,30 @@ export const theme = {
   shadow: "rgba(0, 0, 0, 0.1)",
 } as const;
 
+/** Concrete palettes available through the design-token bridge. */
+export type ColorScheme = "light" | "dark" | "high-contrast";
+
+/** Opaque high-contrast variants for the themeable design tokens. */
+export const highContrast = Object.freeze({
+  "brand-primary": "#002466",
+  "brand-primary-hover": "#00143d",
+  "brand-primary-subtle": "#f0f5ff",
+  "stellar-blue": "#002466",
+  "stellar-blue-deep": "#00143d",
+  surface: "#ffffff",
+  "surface-elevated": "#ffffff",
+  "surface-overlay": "#ffffff",
+  "surface-glass": "#ffffff",
+  "surface-glass-border": "#303030",
+  "surface-gradient": "linear-gradient(#ffffff, #ffffff)",
+  "surface-gradient-elevated": "linear-gradient(#ffffff, #ffffff)",
+  "background-canvas": "#f5f5f5",
+  text: "#000000",
+  "text-muted": "#303030",
+  border: "#303030",
+  "focus-ring": "#002466",
+} as const);
+
 // ─── Design tokens (#1140) ──────────────────────────────────────────────────
 //
 // `theme` above is public API: every shipped component reads it and its shape
@@ -305,7 +329,7 @@ export const designTokenContrast: Readonly<Record<string, string>> =
  * operation, which is what `ThemeProvider` (#1141) does on every theme change
  * and what the `ThemeScript` inline snippet does before first paint.
  *
- * @param scheme - `'light'` (default) or `'dark'`.
+ * @param scheme - `'light'` (default), `'dark'`, or `'high-contrast'`.
  *
  * @example
  * ```tsx
@@ -313,32 +337,40 @@ export const designTokenContrast: Readonly<Record<string, string>> =
  * ```
  */
 export function cssVariablesFor(
-  scheme: "light" | "dark" = "light",
+  scheme: ColorScheme = "light",
 ): Readonly<Record<string, string>> {
-  const dark = scheme === "dark";
   const result: Record<string, string> = {};
   for (const token of Object.values(designTokens)) {
-    result[token.cssVariable] =
-      (dark ? token.darkValue : undefined) ?? token.value;
+    result[token.cssVariable] = resolveTokenValue(token, scheme);
   }
   return Object.freeze(result);
 }
 
+function resolveTokenValue(token: DesignToken, scheme: ColorScheme): string {
+  if (
+    scheme === "high-contrast" &&
+    Object.prototype.hasOwnProperty.call(highContrast, token.name)
+  ) {
+    return highContrast[token.name as keyof typeof highContrast];
+  }
+  return (scheme === "dark" ? token.darkValue : undefined) ?? token.value;
+}
+
 /**
  * The value of a single token in a given scheme, falling back to its static
- * value when the token has no dark variant.
+ * value when the token has no variant.
  *
  * @param name - Token id, e.g. `'brand-primary'`.
- * @param scheme - `'light'` (default) or `'dark'`.
+ * @param scheme - `'light'` (default), `'dark'`, or `'high-contrast'`.
  * @returns The resolved value, or `undefined` when the token id is unknown.
  */
 export function designTokenValue(
   name: string,
-  scheme: "light" | "dark" = "light",
+  scheme: ColorScheme = "light",
 ): string | undefined {
   const token = designTokens[name];
   if (!token) return undefined;
-  return (scheme === "dark" ? token.darkValue : undefined) ?? token.value;
+  return resolveTokenValue(token, scheme);
 }
 
 /**
@@ -350,10 +382,10 @@ export function designTokenValue(
  * `CSSProperties` for custom properties, so no cast is needed at the call
  * site.
  *
- * @param scheme - `'light'` (default) or `'dark'`.
+ * @param scheme - `'light'` (default), `'dark'`, or `'high-contrast'`.
  */
 export function designTokenStyle(
-  scheme: "light" | "dark" = "light",
+  scheme: ColorScheme = "light",
 ): Record<string, string> {
   return { ...cssVariablesFor(scheme) };
 }

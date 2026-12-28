@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { ThemeProvider } from "@bc-forge/react";
 import { App } from "./App";
 // #1140 — Tailwind's three directives plus the `--bc-*` design-token custom
 // properties. Importing this file is what makes the demo's styles compile; the
@@ -14,6 +15,8 @@ if (!container) {
 
 ReactDOM.createRoot(container).render(
   <React.StrictMode>
-    <App />
+    <ThemeProvider>
+      <App />
+    </ThemeProvider>
   </React.StrictMode>,
 );

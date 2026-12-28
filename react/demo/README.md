@@ -116,10 +116,11 @@ AAA; `--bc-border` is a decorative divider and is never the only boundary.
 
 ## Theme switching (#1141)
 
-`App.tsx` mounts the library's `ThemeProvider`, which writes the `dark` class,
+`src/main.tsx` mounts the library's `ThemeProvider`, which writes the `dark` class,
 `data-theme`, `color-scheme` and every `--bc-*` custom property onto `<html>`,
 persisting the choice to `localStorage` and following
 `prefers-color-scheme` while the preference is `'system'`.
+Use the **Color theme** setting to choose Light, Dark, System, or High contrast.
 
 To avoid a flash of the wrong theme, [`index.html`](./index.html) inlines the
 same snippet `createThemeScript()` from the library produces. It runs while the

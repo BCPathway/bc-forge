@@ -77,28 +77,27 @@ function Balance({ address }: { address: string }) {
 
 ## Theme (#1141)
 
-`ThemeProvider` manages the `light` / `dark` / `system` preference, persists the
-explicit choice to `localStorage`, follows `prefers-color-scheme` while the
+`ThemeProvider` manages the `light` / `dark` / `high-contrast` / `system`
+preference, persists the choice to `localStorage`, follows `prefers-color-scheme` while the
 preference is `system`, and keeps other tabs of the same origin in sync through
 the `storage` event.
 
 ```tsx
-import { ThemeProvider, ThemeScript, useTheme } from '@bc-forge/react';
+import { ThemeProvider, ThemeSelect } from '@bc-forge/react';
 
 export function App({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider defaultTheme="system">
-      <ThemeToggle />
+      <ThemeSelect />
       {children}
     </ThemeProvider>
   );
 }
-
-function ThemeToggle() {
-  const { resolvedTheme, toggleTheme } = useTheme();
-  return <button onClick={toggleTheme}>Use {resolvedTheme === 'dark' ? 'light' : 'dark'}</button>;
-}
 ```
+
+`ThemeSelect` is a labelled native select. High contrast stays active until
+the user chooses another preference. Choose System to follow live OS
+light/dark changes again.
 
 On mount the provider writes the `dark` class, `data-theme`, `color-scheme` and
 every `--bc-*` custom property onto `<html>`, and restores the previous values
@@ -115,11 +114,13 @@ provider must use the same `storageKey` (default `bc-forge-theme`).
 | Prop          | Type                | Default             | Description                                        |
 | ------------- | ------------------- | ------------------- | -------------------------------------------------- |
 | `children`    | `React.ReactNode`   | —                   | The tree that inherits the theme.                   |
-| `defaultTheme`| `'light' \| 'dark' \| 'system'` | `'system'` | Used when `localStorage` holds nothing.  |
+| `defaultTheme`| `'light' \| 'dark' \| 'high-contrast' \| 'system'` | `'system'` | Used when `localStorage` holds nothing.  |
 | `storageKey`  | `string`            | `'bc-forge-theme'`  | Where the preference is persisted.                  |
 
 `useTheme()` returns `{ theme, resolvedTheme, isSystem, setTheme, toggleTheme }`
 and falls back to sensible defaults outside a provider instead of throwing.
+Use `setTheme('high-contrast')` for a custom setting; `toggleTheme()` remains
+a light/dark shortcut.
 
 ## Design tokens (#1140)
 
@@ -127,6 +128,13 @@ and falls back to sensible defaults outside a provider instead of throwing.
 what the shipped components read — plus a design-token layer that one
 declaration feeds to all three consumers: React inline styles, a `style`
 attribute, and a CSS custom property.
+
+The `highContrast` palette has opaque surfaces and exceeds WCAG 2.1's
+7:1 AAA contrast threshold for the tested text and surface pairs. Use the
+`--bc-*` variables or pass `'high-contrast'` to `cssVariablesFor`,
+`designTokenStyle`, or `designTokenValue` to consume it. This measurement is
+for the design tokens, not a blanket AAA claim for legacy component styles
+or custom color combinations.
 
 ```ts
 import {

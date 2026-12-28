@@ -55,6 +55,7 @@ export {
   ThemeContext,
   ThemeProvider,
   ThemeScript,
+  ThemeSelect,
   createThemeScript,
   readStoredTheme,
   resolveTheme,
