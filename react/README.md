@@ -174,9 +174,13 @@ Design tokens (`react/src/theme.ts`):
 Components:
 
 - `Alert`, `Badge`, `Dropdown`, `ConnectWallet`, `TokenCard`, `MintForm`
-- `VaultDepositWidget`, `APYChart`, `ProposalVotingPanel`, `TransactionToast`
+- `VaultDepositWidget`, `APYChart`, `VestingChart`, `ProposalVotingPanel`, `TransactionToast`
 - `WalletSelectModal`, `WALLET_INSTALL_LABELS`
 - `MINT_FORM_ERRORS`, `VAULT_DEPOSIT_NO_ACCOUNT`, `VAULT_DEPOSIT_NO_CLIENT`
+
+`VestingChart` displays a linear vesting schedule. Pass `startLedger` when
+accrual begins before the cliff; otherwise accrual is assumed to start at the
+cliff. It does not model milestone acceleration or revocation.
 
 Wallet detection and session persistence:
 
