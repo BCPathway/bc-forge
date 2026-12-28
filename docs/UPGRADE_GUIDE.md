@@ -220,6 +220,13 @@ Or via SDK:
 await client.approveProposal(poolMember2PublicKey, 0n, poolMember2Keypair);
 ```
 
+A signer can withdraw their own approval from a live legacy proposal with
+`revoke_vote(voter, proposal_id)`. For a weighted upgrade proposal, use
+`revoke_upgrade_vote(voter, proposal_id)` instead; the two proposal types
+have separate ID namespaces. If quorum remains, the original timelock stays
+in place. If quorum is lost, the timelock is cleared and starts again when
+the proposal reaches quorum with new approvals while voting is still open.
+
 ### Step 4 — Wait for the timelock
 
 Once quorum is reached, a mandatory 24-hour timelock begins. Check the

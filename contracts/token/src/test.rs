@@ -3,10 +3,11 @@ use crate::reentrancy_guard::ReentrancyGuardState;
 use crate::{
     AllowanceData, BatchOp, BcForgeToken, BcForgeTokenClient, DataKey, Recipient, TokenError,
 };
+use bc_forge_admin as admin;
 use soroban_sdk::testutils::Address as _;
 use soroban_sdk::testutils::Events as _;
 use soroban_sdk::testutils::Ledger as _;
-use soroban_sdk::{symbol_short, vec, Address, BytesN, Env, String, Symbol, TryIntoVal, Val};
+use soroban_sdk::{symbol_short, vec, Address, BytesN, Env, Map, String, Symbol, TryIntoVal, Val};
 
 fn setup_contract(env: &Env) -> (BcForgeTokenClient<'_>, Address) {
     let contract_id = env.register(BcForgeToken, ());
@@ -31,6 +32,126 @@ fn setup(env: &Env) -> (BcForgeTokenClient<'_>, Address) {
     let (client, _) = setup_contract(env);
     let admin = init_default(env, &client);
     (client, admin)
+}
+
+#[test]
+fn legacy_upgrade_vote_can_be_withdrawn_without_affecting_other_approvals() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, first) = setup(&env);
+    let second = Address::generate(&env);
+    let third = Address::generate(&env);
+    client.set_admin_pool(
+        &vec![&env, first.clone(), second.clone(), third.clone()],
+        &2,
+    );
+    let proposal_id = client.create_proposal(&first, &String::from_str(&env, "Upgrade"));
+    client.approve_proposal(&second, &proposal_id);
+    client.approve_proposal(&third, &proposal_id);
+    let unlock_time = || {
+        env.as_contract(&client.address, || {
+            admin::get_proposal_unlock_time(&env, proposal_id)
+        })
+    };
+    let initial_unlock = unlock_time().unwrap();
+
+    client.revoke_vote(&third, &proposal_id);
+    assert!(client.is_proposal_ready(&proposal_id));
+    assert_eq!(unlock_time(), Some(initial_unlock));
+
+    client.revoke_vote(&second, &proposal_id);
+    assert!(!client.is_proposal_ready(&proposal_id));
+    assert_eq!(unlock_time(), None);
+    assert_eq!(
+        client.get_proposal(&proposal_id).unwrap().approvals,
+        vec![&env, first]
+    );
+    assert_eq!(
+        client.try_revoke_vote(&second, &proposal_id),
+        Err(Ok(admin::AdminError::VoteNotFound))
+    );
+
+    env.ledger().set_timestamp(env.ledger().timestamp() + 1);
+    client.approve_proposal(&second, &proposal_id);
+    assert_eq!(unlock_time(), Some(initial_unlock + 1));
+}
+
+#[test]
+fn legacy_upgrade_vote_retraction_leaves_closed_proposals_unchanged() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, signer) = setup(&env);
+    env.ledger().set_sequence_number(10);
+    let proposal_id = 1u64;
+    let key = admin::AdminKey::Proposal(proposal_id);
+    for (executed, cancelled, expiry_ledger, expected) in [
+        (
+            true,
+            false,
+            None,
+            admin::AdminError::ProposalAlreadyExecuted,
+        ),
+        (false, true, None, admin::AdminError::ProposalCancelled),
+        (false, false, Some(9), admin::AdminError::ProposalExpired),
+    ] {
+        let proposal = admin::Proposal {
+            creator: signer.clone(),
+            description: String::from_str(&env, "Upgrade"),
+            approvals: vec![&env, signer.clone()],
+            executed,
+            expiry_ledger,
+            cancelled,
+        };
+        env.as_contract(&client.address, || {
+            env.storage().instance().set(&key, &proposal);
+        });
+        assert_eq!(
+            client.try_revoke_vote(&signer, &proposal_id),
+            Err(Ok(expected))
+        );
+        env.as_contract(&client.address, || {
+            assert_eq!(env.storage().instance().get(&key), Some(proposal));
+        });
+    }
+}
+
+#[test]
+fn weighted_upgrade_vote_retraction_expires_proposal_after_voting_closes() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, signer) = setup(&env);
+    let other = Address::generate(&env);
+    let proposal_id = 1u64;
+    let key = admin::AdminKey::UpgradeProposal(proposal_id);
+    env.ledger().set_timestamp(20);
+    let mut votes = Map::new(&env);
+    votes.set(signer.clone(), 2);
+    votes.set(other.clone(), 1);
+    let proposal = admin::UpgradeProposal {
+        proposer: signer.clone(),
+        targets: vec![&env, client.address.clone()],
+        votes,
+        quorum: 3,
+        status: admin::ProposalStatus::Approved,
+        expires_at: 20,
+        timelock_expires_at: Some(30),
+    };
+    env.as_contract(&client.address, || {
+        env.storage().persistent().set(&key, &proposal);
+    });
+
+    client.revoke_upgrade_vote(&signer, &proposal_id);
+    let updated: admin::UpgradeProposal = env.as_contract(&client.address, || {
+        env.storage().persistent().get(&key).unwrap()
+    });
+    assert_eq!(updated.status, admin::ProposalStatus::Expired);
+    assert_eq!(updated.timelock_expires_at, None);
+    assert_eq!(updated.votes.get(signer), None);
+    assert_eq!(updated.votes.get(other.clone()), Some(1));
+    assert_eq!(
+        client.try_revoke_upgrade_vote(&other, &proposal_id),
+        Err(Ok(admin::AdminError::ProposalExpired))
+    );
 }
 
 /// Forces a `reentrancy_guard!` slot into the `Entered` state, simulating a
