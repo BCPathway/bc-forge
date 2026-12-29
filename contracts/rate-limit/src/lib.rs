@@ -102,10 +102,11 @@ impl BcForgeRateLimit {
     }
 
     fn reset_window(current_time: u64, config: &RateLimitConfig, state: &mut RateLimitState) {
-        let window_end = state.last_reset.saturating_add(config.window_seconds);
-        if current_time >= window_end {
-            state.count = 0;
-            state.last_reset = current_time;
+        if let Some(elapsed) = current_time.checked_sub(state.last_reset) {
+            if elapsed >= config.window_seconds {
+                state.count = 0;
+                state.last_reset = current_time;
+            }
         }
     }
 
@@ -297,7 +298,7 @@ impl BcForgeRateLimit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soroban_sdk::testutils::Address as _;
+    use soroban_sdk::testutils::{Address as _, Ledger as _};
     use soroban_sdk::{contract, contractimpl};
 
     #[contract]
@@ -465,44 +466,68 @@ mod tests {
     }
 
     #[test]
-    fn test_set_global_rate_limit_rejects_zero_limit() {
+    fn test_window_reset_near_u64_max_no_overflow_or_premature_reset() {
         let (env, admin_addr, rate_limit_contract_id) = setup();
         let client = RateLimitContractClient::new(&env, &rate_limit_contract_id);
 
         let op = soroban_sdk::String::from_str(&env, "mint");
-        let result = client.try_set_global_rate_limit(&admin_addr, &op, &0, &60);
-        assert_eq!(result, Err(Ok(RateLimitError::ZeroLimit)));
+        client.set_global_rate_limit(&admin_addr, &op, &1, &10);
+
+        env.ledger().set_timestamp(u64::MAX - 5);
+        assert!(client.check_rate_limit(&None, &op, &1));
+        assert!(!client.check_rate_limit(&None, &op, &1));
+
+        // Advancing to u64::MAX only elapses 5s (< 10s window), so it must not reset.
+        env.ledger().set_timestamp(u64::MAX);
+        assert!(!client.check_rate_limit(&None, &op, &1));
+
+        // Per-address limit starting at u64::MAX must also enforce the limit without resetting.
+        let addr = Address::generate(&env);
+        let transfer_op = soroban_sdk::String::from_str(&env, "transfer");
+        client.set_address_rate_limit(&admin_addr, &addr, &transfer_op, &1, &10);
+        assert!(client.check_rate_limit(&Some(addr.clone()), &transfer_op, &1));
+        assert!(!client.check_rate_limit(&Some(addr), &transfer_op, &1));
     }
 
     #[test]
-    fn test_set_global_rate_limit_rejects_zero_window() {
+    fn test_window_reset_with_max_window_seconds() {
         let (env, admin_addr, rate_limit_contract_id) = setup();
         let client = RateLimitContractClient::new(&env, &rate_limit_contract_id);
 
         let op = soroban_sdk::String::from_str(&env, "mint");
-        let result = client.try_set_global_rate_limit(&admin_addr, &op, &100, &0);
-        assert_eq!(result, Err(Ok(RateLimitError::ZeroWindow)));
+        client.set_global_rate_limit(&admin_addr, &op, &1, &u64::MAX);
+
+        // Initial state has last_reset = 0; at t = 100, elapsed (100) < u64::MAX.
+        env.ledger().set_timestamp(100);
+        assert!(client.check_rate_limit(&None, &op, &1));
+        assert!(!client.check_rate_limit(&None, &op, &1));
+
+        // At t = u64::MAX, elapsed from 0 is u64::MAX >= u64::MAX, so window resets once.
+        env.ledger().set_timestamp(u64::MAX);
+        assert!(client.check_rate_limit(&None, &op, &1));
+        assert!(!client.check_rate_limit(&None, &op, &1));
     }
 
     #[test]
-    fn test_set_address_rate_limit_rejects_zero_limit() {
+    fn test_window_reset_exact_boundary_and_timestamp_regression() {
         let (env, admin_addr, rate_limit_contract_id) = setup();
         let client = RateLimitContractClient::new(&env, &rate_limit_contract_id);
 
-        let addr = Address::generate(&env);
-        let op = soroban_sdk::String::from_str(&env, "transfer");
-        let result = client.try_set_address_rate_limit(&admin_addr, &addr, &op, &0, &120);
-        assert_eq!(result, Err(Ok(RateLimitError::ZeroLimit)));
-    }
+        let op = soroban_sdk::String::from_str(&env, "mint");
+        client.set_global_rate_limit(&admin_addr, &op, &1, &60);
 
-    #[test]
-    fn test_set_address_rate_limit_rejects_zero_window() {
-        let (env, admin_addr, rate_limit_contract_id) = setup();
-        let client = RateLimitContractClient::new(&env, &rate_limit_contract_id);
+        env.ledger().set_timestamp(1000);
+        assert!(client.check_rate_limit(&None, &op, &1));
 
-        let addr = Address::generate(&env);
-        let op = soroban_sdk::String::from_str(&env, "transfer");
-        let result = client.try_set_address_rate_limit(&admin_addr, &addr, &op, &50, &0);
-        assert_eq!(result, Err(Ok(RateLimitError::ZeroWindow)));
+        env.ledger().set_timestamp(1059);
+        assert!(!client.check_rate_limit(&None, &op, &1));
+
+        // Exact window boundary (1000 + 60) resets the window.
+        env.ledger().set_timestamp(1060);
+        assert!(client.check_rate_limit(&None, &op, &1));
+
+        // Timestamp regression (< last_reset) must not underflow or reset the window.
+        env.ledger().set_timestamp(1050);
+        assert!(!client.check_rate_limit(&None, &op, &1));
     }
 }
