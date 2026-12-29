@@ -277,6 +277,18 @@ describe("Smoke Test Command (#704, #706)", () => {
       expect(once).toHaveBeenCalledTimes(1);
       expect(sleep).not.toHaveBeenCalled();
     });
+
+    it.each(["0", "-5", "abc", "Infinity", "1.5"])(
+      "rejects invalid watch interval %s",
+      async (value) => {
+        await expect(
+          watchSmokeTest({
+            intervalMs: Number(value),
+            once: vi.fn(async () => pass),
+          }),
+        ).rejects.toThrow("--interval must be a positive finite integer");
+      },
+    );
   });
 
   describe("createSmokeTestCommand exit code propagation (#1572)", () => {
@@ -309,6 +321,40 @@ describe("Smoke Test Command (#704, #706)", () => {
         ]);
         expect(process.exitCode).toBe(1);
         expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("Smoke test error"));
+      } finally {
+        process.exitCode = prevExitCode;
+        errSpy.mockRestore();
+      }
+    });
+
+    it("reports an invalid --interval and exits unsuccessfully in watch mode", async () => {
+      const { createSmokeTestCommand } = await import("../commands/smoke-test.js");
+      const { logger } = await import("../utils/logger.js");
+      const errSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+      const prevExitCode = process.exitCode;
+      process.exitCode = undefined;
+
+      try {
+        const cmd = createSmokeTestCommand();
+        await cmd.parseAsync([
+          "node",
+          "smoke-test",
+          "--contract-id",
+          "CCJZ5DGASBWQXR5MPFCJXMBI333XE5U3FSJTNQU7RIKE3P5GN2K2WYD5",
+          "--source",
+          MOCK_SOURCE_SECRET,
+          "--rpc-url",
+          MOCK_RPC_URL,
+          "--network-passphrase",
+          MOCK_NETWORK_PASSPHRASE,
+          "--watch",
+          "--interval",
+          "0",
+        ]);
+        expect(process.exitCode).toBe(1);
+        expect(errSpy).toHaveBeenCalledWith(
+          expect.stringContaining("--interval must be a positive finite integer"),
+        );
       } finally {
         process.exitCode = prevExitCode;
         errSpy.mockRestore();

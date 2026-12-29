@@ -25,6 +25,8 @@
 export { bcForgeClient, Role } from './client';
 export type {
   BatchMintRecipient,
+  FeeConfig,
+  FeeExemption,
   bcForgeClientConfig,
   RbacInitResult,
   RoleHierarchy,
@@ -51,7 +53,12 @@ export {
   onTransfer,
   onVaultDeposit,
 } from './events';
-export type { bcForgeEvent, SubscriptionOptions, EventListenerOptions } from './events';
+export type {
+  bcForgeEvent,
+  SubscriptionOptions,
+  EventListenerOptions,
+  MintListenerOptions,
+} from './events';
 export * from './errors';
 export * from './mockClient';
 
@@ -104,6 +111,28 @@ export {
   timeWeightedYield,
 } from './apy';
 export type { ApyOptions, ApyResult, ApySnapshot, CompoundingFrequency, YieldWindow } from './apy';
+
+// Indexer REST client (#1654)
+export { IndexerClient, IndexerApiError } from './indexerClient';
+export type {
+  IndexerClientConfig,
+  IndexerTokenProvider,
+  IndexerRequestOptions,
+  IndexerPage,
+  IndexerPaginationParams,
+  IndexerLedgerRangeParams,
+  IndexerTimeRangeParams,
+  IndexerEventQuery,
+  IndexerHoldersQuery,
+  IndexerSupplyHistoryQuery,
+  IndexerMintRow,
+  IndexerTransferRow,
+  IndexerBurnRow,
+  IndexerHolderRow,
+  IndexerSupplyPointRow,
+  IndexerStats,
+  IndexerHealthStatus,
+} from './indexerClient';
 
 // ─── Generated Contract Bindings (#926) ──────────────────────────────────────
 // Auto-generated TypeScript bindings from `stellar contract bindings typescript`.

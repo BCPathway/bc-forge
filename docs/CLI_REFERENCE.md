@@ -75,6 +75,21 @@ Print the contract id for an alias on the selected network
 | `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
 | `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
 
+### `bc-forge deployments list`
+
+List all registered aliases in the registry
+
+**Usage:** `bc-forge deployments list [options]`
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `-f, --file <path>` | Registry JSON path | no | `"deployments.json"` |
+| `--json` | Print the listed data as JSON | no |  |
+| `--sort` | Sort the output by alias name | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
 ## `bc-forge upgrade`
 
 Submit a multisig upgrade proposal for a deployed contract
@@ -134,7 +149,7 @@ Ping all deployed contracts and report latency and status
 
 ## `bc-forge doctor`
 
-Check toolchain versions, RPC health, and deployed contract instance TTLs
+Check toolchain versions, RPC health, indexer reachability, ledger lag, and deployed contract instance TTLs
 
 **Usage:** `bc-forge doctor [options]`
 
@@ -142,6 +157,7 @@ Check toolchain versions, RPC health, and deployed contract instance TTLs
 | --- | --- | --- | --- |
 | `-c, --config <file>` | Path to a .bc-forge.json deployment configuration file | no |  |
 | `--ttl-warning-ledgers <n>` | Warn when a contract instance TTL ends before this many ledgers | no | `"100000"` |
+| `--indexer-url <url>` | Indexer API base URL for health and ledger-lag checks (defaults to INDEXER_URL env var) | no |  |
 | `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
 | `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
 | `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
@@ -291,7 +307,7 @@ Export deployed contract IDs and transaction hashes to deployments.json
 
 ## `bc-forge batch-mint`
 
-Parse a batch_mint invocation: contract, source, and repeatable address:amount recipients
+Batch mint tokens to multiple recipients (address:amount).
 
 **Usage:** `bc-forge batch-mint [options]`
 
@@ -299,6 +315,8 @@ Parse a batch_mint invocation: contract, source, and repeatable address:amount r
 | --- | --- | --- | --- |
 | `--contract-id <id>` | Contract ID of the token to mint | yes |  |
 | `--source <secret>` | Minter source account secret key (use STELLAR_SECRET_KEY instead) | no |  |
+| `--dry-run` | Validate and print the invocation without submitting | no | `false` |
+| `--json` | Print result as JSON | no |  |
 | `--recipient <address:amount>` | Recipient public key or address-book name, and amount (repeatable) | no | `[]` |
 | `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
 | `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
@@ -387,6 +405,69 @@ Unpause token operations (incident response)
 | `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
 | `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
 
+## `bc-forge freeze`
+
+Freeze an account on the token contract (compliance control)
+
+**Usage:** `bc-forge freeze <address> [options]`
+
+| Argument | Description | Required |
+| --- | --- | --- |
+| `address` | Target Stellar public key (G...), contract address (C...), or address-book name | yes |
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--contract-id <id>` | Token contract ID, or a deployment alias for the selected network | no |  |
+| `-c, --config <file>` | Path to a .bc-forge.json deployment configuration file | no |  |
+| `--source <secret>` | Admin or compliance signer secret key (prefer STELLAR_SECRET_KEY) | no |  |
+| `--force-single-signer-unsecure` | Bypass single-signer mainnet confirmation | no | `false` |
+| `--json` | Print the transaction result as JSON | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+## `bc-forge unfreeze`
+
+Unfreeze an account on the token contract (compliance control)
+
+**Usage:** `bc-forge unfreeze <address> [options]`
+
+| Argument | Description | Required |
+| --- | --- | --- |
+| `address` | Target Stellar public key (G...), contract address (C...), or address-book name | yes |
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--contract-id <id>` | Token contract ID, or a deployment alias for the selected network | no |  |
+| `-c, --config <file>` | Path to a .bc-forge.json deployment configuration file | no |  |
+| `--source <secret>` | Admin or compliance signer secret key (prefer STELLAR_SECRET_KEY) | no |  |
+| `--force-single-signer-unsecure` | Bypass single-signer mainnet confirmation | no | `false` |
+| `--json` | Print the transaction result as JSON | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+## `bc-forge token`
+
+Inspect deployed bc-forge token contracts
+
+**Usage:** `bc-forge token`
+
+### `bc-forge token info`
+
+Show token name, symbol, decimals, total supply, contract, and network
+
+**Usage:** `bc-forge token info [options]`
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--contract-id <id>` | Token contract ID, or a deployment alias for the selected network | no |  |
+| `-c, --config <file>` | Path to a .bc-forge.json deployment configuration file | no |  |
+| `--json` | Print token metadata as JSON | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
 ## `bc-forge multisig`
 
 Propose, approve, and execute an admin-contract upgrade (offline signing supported)
@@ -460,3 +541,276 @@ Print a shell completion script for bash, zsh, or fish
 | Argument | Description | Required |
 | --- | --- | --- |
 | `shell` | Shell to generate completions for (bash, zsh, or fish) | yes |
+
+## `bc-forge wizard`
+
+Interactively set up .bc-forge.json and a signing key
+
+**Usage:** `bc-forge wizard [options]`
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--force` | Replace an existing .bc-forge.json | no |  |
+
+## `bc-forge snapshot`
+
+Export a contract's storage to JSON
+
+**Usage:** `bc-forge snapshot [options]`
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--contract <id>` | Contract ID | yes |  |
+| `--balance <address>` | Include the token balance of this address (repeatable) | no | `[]` |
+| `--key <xdr>` | Include a persistent key given as base64 ScVal XDR (repeatable) | no | `[]` |
+| `-o, --output <file>` | Write to a file instead of stdout | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+## `bc-forge fund`
+
+Check an account balance and top it up from Friendbot
+
+**Usage:** `bc-forge fund [options]`
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--address <address>` | Account to fund. Defaults to the account of the configured secret key | no |  |
+| `--min-balance <xlm>` | Fund when the balance is below this | no | `100000000` |
+| `--watch <seconds>` | Keep checking at this interval | no |  |
+| `--friendbot-url <url>` | Override the Friendbot endpoint | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+## `bc-forge diff`
+
+Show the storage changes between two JSON state snapshots
+
+**Usage:** `bc-forge diff <before> <after> [options]`
+
+| Argument | Description | Required |
+| --- | --- | --- |
+| `before` | Earlier snapshot file | yes |
+| `after` | Later snapshot file | yes |
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--json` | Print the changes as JSON | no |  |
+| `--exit-code` | Exit with status 1 when the snapshots differ | no |  |
+
+## `bc-forge generate-mock`
+
+Generate a MockBcForgeClient fixture from a deployed token
+
+**Usage:** `bc-forge generate-mock [options]`
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--contract <id>` | Contract ID to read | yes |  |
+| `--address <address>` | Holder whose balance to include (repeatable) | no | `[]` |
+| `--out <file>` | Write the fixture to a file instead of stdout | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+## `bc-forge estimate-gas`
+
+Simulate a contract call and print its resources and fees
+
+**Usage:** `bc-forge estimate-gas <method> [args...] [options]`
+
+| Argument | Description | Required |
+| --- | --- | --- |
+| `method` | Contract method to simulate | yes |
+| `args` | Arguments as <type>:<value>, such as i128:100 | no |
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--contract <id>` | Contract ID to invoke | yes |  |
+| `--source <publicKey>` | Public key of the caller, needed when the method requires its authorization | no |  |
+| `--json` | Print the estimate as JSON | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+## `bc-forge ttl`
+
+Inspect and extend contract storage TTL
+
+**Usage:** `bc-forge ttl`
+
+### `bc-forge ttl inspect`
+
+Show remaining TTL of the contract instance and Wasm code
+
+**Usage:** `bc-forge ttl inspect <contract> [options]`
+
+| Argument | Description | Required |
+| --- | --- | --- |
+| `contract` | Contract ID | yes |
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--json` | Print the result as JSON | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+### `bc-forge ttl bump`
+
+Extend the TTL of the contract instance and Wasm code
+
+**Usage:** `bc-forge ttl bump <contract> [options]`
+
+| Argument | Description | Required |
+| --- | --- | --- |
+| `contract` | Contract ID | yes |
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--ledgers <count>` | Minimum remaining ledgers after the bump | yes |  |
+| `--source <secret>` | Fee-paying secret key (prefer STELLAR_SECRET_KEY) | no |  |
+| `--json` | Print the result as JSON | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+## `bc-forge sign`
+
+Review and sign a transaction envelope without any network access
+
+**Usage:** `bc-forge sign [options]`
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--envelope <xdr>` | Base64 XDR, or @file to read it | yes |  |
+| `--secret-key <key>` | Signing secret key (prefer STELLAR_SECRET_KEY) | no |  |
+| `--yes` | Sign without the confirmation prompt | no |  |
+| `--out <file>` | Write the signed XDR to a file instead of stdout | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+## `bc-forge events`
+
+Show or stream the events emitted by a contract
+
+**Usage:** `bc-forge events [options]`
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--contract <id>` | Contract ID | yes |  |
+| `--tail` | Keep streaming new events until interrupted | no |  |
+| `--topic <name>` | Only events whose first topic matches | no |  |
+| `--from-ledger <ledger>` | First ledger to read | no |  |
+| `--interval <ms>` | Polling interval | no | `5000` |
+| `--json` | Print one JSON object per event | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+## `bc-forge metadata`
+
+Update metadata and lock metadata for supported fields
+
+**Usage:** `bc-forge metadata`
+
+### `bc-forge metadata update`
+
+Update supported metadata fields
+
+**Usage:** `bc-forge metadata update <fields> [options]`
+
+| Argument | Description | Required |
+| --- | --- | --- |
+| `fields` | JSON string of fields to update, e.g. {"name":"new name"} | yes |
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `-f, --file <path>` | Metadata JSON path | no |  |
+| `--json` | Print the updated metadata as JSON | no |  |
+| `--confirm` | Skip confirmation prompt for irreversible action | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+### `bc-forge metadata lock`
+
+Lock metadata to prevent further updates
+
+**Usage:** `bc-forge metadata lock [options]`
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `-f, --file <path>` | Metadata JSON path to lock | no |  |
+| `--json` | Print the lock status as JSON | no |  |
+| `--confirm` | Skip confirmation prompt for irreversible action | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+## `bc-forge allowance`
+
+Manage token allowances (show, approve, revoke)
+
+**Usage:** `bc-forge allowance`
+
+### `bc-forge allowance show`
+
+Show the allowance from owner to spender
+
+**Usage:** `bc-forge allowance show <owner> <spender> [options]`
+
+| Argument | Description | Required |
+| --- | --- | --- |
+| `owner` | Owner account address (G... or C...) | yes |
+| `spender` | Spender account address (G... or C...) | yes |
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--json` | Print the allowance as JSON | no |  |
+| `--mainnet-guard` | Apply mainnet guard for write operations | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+### `bc-forge allowance approve`
+
+Approve spender to spend tokens from owner
+
+**Usage:** `bc-forge allowance approve <owner> <spender> <amount> [options]`
+
+| Argument | Description | Required |
+| --- | --- | --- |
+| `owner` | Owner account address (G... or C...) | yes |
+| `spender` | Spender account address (G... or C...) | yes |
+| `amount` | Amount to approve (in token precision) | yes |
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--json` | Print the transaction hash as JSON | no |  |
+| `--mainnet-guard` | Apply mainnet guard before submission | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |
+
+### `bc-forge allowance revoke`
+
+Revoke spender's allowance from owner
+
+**Usage:** `bc-forge allowance revoke <owner> <spender> [options]`
+
+| Argument | Description | Required |
+| --- | --- | --- |
+| `owner` | Owner account address (G... or C...) | yes |
+| `spender` | Spender account address (G... or C...) | yes |
+
+| Flag | Description | Required | Default |
+| --- | --- | --- | --- |
+| `--json` | Print the transaction hash as JSON | no |  |
+| `--mainnet-guard` | Apply mainnet guard before submission | no |  |
+| `-n, --network <name>` | Target network (testnet, futurenet, mainnet, or local) | no |  |
+| `--rpc-url <url>` | Override Soroban RPC endpoint URL for the selected network | no |  |
+| `--network-passphrase <phrase>` | Override Stellar network passphrase for the selected network | no |  |

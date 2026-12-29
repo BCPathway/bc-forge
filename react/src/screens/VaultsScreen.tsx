@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { VaultClient, calculateApy } from "@bc-forge/sdk";
 import type { ApyResult, WalletAdapter } from "@bc-forge/sdk";
 import { Alert } from "../components/Alert";
@@ -78,6 +78,12 @@ export const VaultsScreen: React.FC<VaultsScreenProps> = ({
   const [withdrawAmount, setWithdrawAmount] = useState("");
   const [slippageChoice, setSlippageChoice] = useState("0.5");
   const [customSlippage, setCustomSlippage] = useState("");
+  // Ref always holds the most recently committed slippage selection so that
+  // form submit handlers read the latest value even if a React state update
+  // from a rapid preset switch has not yet been applied to the render that
+  // closed over the handler (#1732).
+  const slippageChoiceRef = useRef(slippageChoice);
+  const customSlippageRef = useRef(customSlippage);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<{
     status: TransactionToastStatus;
@@ -100,8 +106,16 @@ export const VaultsScreen: React.FC<VaultsScreenProps> = ({
     effectiveAdapter?.publicKey;
 
   const isConnected = Boolean(connectedAddress);
-  const slippageBps = parseSlippageBps(
-    slippageChoice === "custom" ? customSlippage : slippageChoice,
+  // Always computes slippage from the latest refs so form handlers that
+  // close over this function are not stale after rapid preset switches (#1732).
+  const getLatestSlippageBps = useCallback(
+    () =>
+      parseSlippageBps(
+        slippageChoiceRef.current === "custom"
+          ? customSlippageRef.current
+          : slippageChoiceRef.current,
+      ),
+    [],
   );
   const parsedDepositAmount = isPositiveInteger(depositAmount)
     ? BigInt(depositAmount.trim())
@@ -238,7 +252,10 @@ export const VaultsScreen: React.FC<VaultsScreenProps> = ({
     }
 
     const amountBigInt = BigInt(trimmed);
-    if (slippageBps === null) {
+    // Read from ref so we always use the most recently selected preset,
+    // even if a React state flush is still pending (#1732).
+    const latestSlippageBps = getLatestSlippageBps();
+    if (latestSlippageBps === null) {
       setError("Enter a slippage tolerance between 0 and 100%.");
       return;
     }
@@ -256,7 +273,7 @@ export const VaultsScreen: React.FC<VaultsScreenProps> = ({
         connectedAddress,
         amountBigInt,
         (effectiveAdapter ?? walletAdapter) as any,
-        minimumAfterSlippage(estimatedDepositShares, slippageBps),
+        minimumAfterSlippage(estimatedDepositShares, latestSlippageBps),
       );
       if (result && result.success) {
         setToast({ status: "success", hash: result.hash });
@@ -304,7 +321,10 @@ export const VaultsScreen: React.FC<VaultsScreenProps> = ({
       );
       return;
     }
-    if (slippageBps === null) {
+    // Read from ref so we always use the most recently selected preset,
+    // even if a React state flush is still pending (#1732).
+    const latestSlippageBps = getLatestSlippageBps();
+    if (latestSlippageBps === null) {
       setError("Enter a slippage tolerance between 0 and 100%.");
       return;
     }
@@ -316,7 +336,7 @@ export const VaultsScreen: React.FC<VaultsScreenProps> = ({
         connectedAddress,
         sharesBigInt,
         (effectiveAdapter ?? walletAdapter) as any,
-        minimumAfterSlippage(quote, slippageBps),
+        minimumAfterSlippage(quote, latestSlippageBps),
       );
       if (result && result.success) {
         setToast({ status: "success", hash: result.hash });
@@ -661,7 +681,10 @@ export const VaultsScreen: React.FC<VaultsScreenProps> = ({
             <select
               aria-label="Slippage tolerance"
               value={slippageChoice}
-              onChange={(e) => setSlippageChoice(e.target.value)}
+              onChange={(e) => {
+                slippageChoiceRef.current = e.target.value;
+                setSlippageChoice(e.target.value);
+              }}
               disabled={isSubmitting}
               style={{
                 padding: "8px 12px",
@@ -688,7 +711,10 @@ export const VaultsScreen: React.FC<VaultsScreenProps> = ({
                 aria-label="Custom slippage (%)"
                 inputMode="decimal"
                 value={customSlippage}
-                onChange={(e) => setCustomSlippage(e.target.value)}
+                onChange={(e) => {
+                  customSlippageRef.current = e.target.value;
+                  setCustomSlippage(e.target.value);
+                }}
                 disabled={isSubmitting}
                 style={{
                   padding: "8px 12px",

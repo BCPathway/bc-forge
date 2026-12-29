@@ -76,7 +76,8 @@ fn set_vault_rate_limit(env: &Env, vault_id: &Address, limit: u64, window_second
             &op,
             limit,
             window_seconds,
-        );
+        )
+        .unwrap();
     });
 }
 

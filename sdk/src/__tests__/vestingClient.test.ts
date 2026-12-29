@@ -17,6 +17,9 @@ function baseSchedule(overrides: Partial<VestingSchedule> = {}): VestingSchedule
     endLedger: 200,
     releasedAmount: 0n,
     revocable: true,
+    startLedger: 0,
+    claimableAmount: 0n,
+    revoked: false,
     ...overrides,
   };
 }
@@ -133,6 +136,9 @@ describe('VestingClient surface', () => {
         endLedger: 200,
         releasedAmount: 250n,
         revocable: true,
+        startLedger: 50,
+        claimableAmount: 100n,
+        revoked: false,
       },
     ]);
   });

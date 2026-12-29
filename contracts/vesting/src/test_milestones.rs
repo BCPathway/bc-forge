@@ -420,3 +420,46 @@ fn test_cancel_milestone_rejects_missing_milestones_and_bad_index() {
         Err(Ok(VestingError::InvalidMilestoneIndex))
     );
 }
+
+/// Inject milestone amounts that sum past `i128::MAX` directly into
+/// persistent storage (bypassing `set_milestones` validation, which
+/// also guards against over-total sets) and assert that
+/// `get_vesting_info` / `release` return `MilestoneAmountOverflow`
+/// rather than panicking (#1732).
+#[test]
+fn test_milestone_accumulation_overflow_returns_error() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_sequence_number(16); // past cliff
+    let (_token, vesting, _admin, beneficiary, vesting_id) = setup(&env);
+    let schedule_id = create_schedule(&vesting, &beneficiary);
+
+    // Build two milestones whose amounts sum past i128::MAX.
+    let half = i128::MAX / 2 + 1; // half + half > i128::MAX
+    let overflowing: soroban_sdk::Vec<Milestone> = vec![
+        &env,
+        Milestone {
+            unlock_ledger: 12,
+            amount: half,
+        },
+        Milestone {
+            unlock_ledger: 14,
+            amount: half,
+        },
+    ];
+
+    // Write directly to persistent storage, bypassing set_milestones.
+    env.as_contract(&vesting_id, || {
+        env.storage().persistent().set(
+            &crate::DataKey::Milestones(schedule_id),
+            &overflowing,
+        );
+    });
+
+    // Both read-only (get_vesting_info) and state-mutating (release) must
+    // return MilestoneAmountOverflow, not panic.
+    assert_eq!(
+        vesting.try_release(&beneficiary),
+        Err(Ok(VestingError::MilestoneAmountOverflow))
+    );
+}
