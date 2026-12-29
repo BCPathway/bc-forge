@@ -233,6 +233,11 @@ export interface EventListenerOptions extends SubscriptionOptions {
   server?: SorobanRpc.Server;
 }
 
+export interface MintListenerOptions extends EventListenerOptions {
+  /** Called when polling or the onMint event callback fails. */
+  onError?: (error: unknown) => void;
+}
+
 /**
  * Decodes a standard Soroban RPC event into a native bcForgeEvent.
  */
@@ -346,7 +351,7 @@ async function pollContractEvents(
   server: SorobanRpc.Server,
   contractId: string,
   startLedger: number,
-  handleEvent: (event: SorobanRpc.Api.EventResponse) => void,
+  handleEvent: (event: SorobanRpc.Api.EventResponse) => void | Promise<void>,
 ): Promise<number> {
   const filters: SorobanRpc.Api.EventFilter[] = [{ contractIds: [contractId], type: 'contract' }];
   let cursor: string | undefined;
@@ -364,7 +369,7 @@ async function pollContractEvents(
 
     const pageEvents = response.events ?? [];
     for (const event of pageEvents) {
-      handleEvent(event);
+      await handleEvent(event);
       if (maxEventLedger === undefined || event.ledger > maxEventLedger) {
         maxEventLedger = event.ledger;
       }
@@ -455,14 +460,14 @@ export async function subscribeEvents(
  * @param rpcUrl      - Soroban RPC endpoint URL
  * @param contractId  - Deployed contract ID
  * @param callback    - Callback invoked for each new mint event
- * @param options     - Polling interval and starting ledger options
+ * @param options     - Polling options and optional error callback
  * @returns Promise resolving to an unsubscribe function to stop polling.
  */
 export async function onMint(
   rpcUrl: string,
   contractId: string,
   callback: (event: bcForgeEvent, data: MintEventData) => void,
-  options: EventListenerOptions = {},
+  options: MintListenerOptions = {},
 ): Promise<() => void> {
   const server = options.server || createRpcServer(rpcUrl);
   let lastLedger = options.startLedger;
@@ -470,7 +475,8 @@ export async function onMint(
     try {
       const latest = await server.getLatestLedger();
       lastLedger = latest.sequence;
-    } catch {
+    } catch (error) {
+      options.onError?.(error);
       lastLedger = 0;
     }
   }
@@ -482,24 +488,29 @@ export async function onMint(
   const poll = async () => {
     if (!active) return;
     try {
-      lastLedger = await pollContractEvents(server, contractId, lastLedger!, (eventResponse) => {
-        const decoded = decodeEvent(eventResponse);
-        if (decoded && decoded.type === bcForgeEventType.MINT) {
-          const eventKey = eventResponse.id || decoded.txHash || eventResponse.txHash;
-          if (eventKey && seenEventIds.has(eventKey)) {
-            return;
+      lastLedger = await pollContractEvents(
+        server,
+        contractId,
+        lastLedger!,
+        async (eventResponse) => {
+          const decoded = decodeEvent(eventResponse);
+          if (decoded && decoded.type === bcForgeEventType.MINT) {
+            const eventKey = eventResponse.id || decoded.txHash || eventResponse.txHash;
+            if (eventKey && seenEventIds.has(eventKey)) {
+              return;
+            }
+            const mintData = decodeMintEventData(decoded.data);
+            if (mintData) {
+              await callback(decoded, mintData);
+            }
+            if (eventKey) {
+              seenEventIds.add(eventKey);
+            }
           }
-          if (eventKey) {
-            seenEventIds.add(eventKey);
-          }
-          const mintData = decodeMintEventData(decoded.data);
-          if (mintData) {
-            callback(decoded, mintData);
-          }
-        }
-      });
-    } catch {
-      // Retry on next cycle
+        },
+      );
+    } catch (error) {
+      options.onError?.(error);
     }
 
     if (active) {

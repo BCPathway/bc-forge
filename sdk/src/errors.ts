@@ -182,6 +182,34 @@ export class TokenUnknownTokenError extends ContractError {
   }
 }
 
+export class TokenAccountFrozenError extends ContractError {
+  constructor(rawMessage?: string) {
+    super('TOKEN_ACCOUNT_FROZEN', 24, 'The sender or recipient account is frozen', 'token-account-frozen', 'token', rawMessage);
+    this.name = 'TokenAccountFrozenError';
+  }
+}
+
+export class TokenCannotFreezeReserveError extends ContractError {
+  constructor(rawMessage?: string) {
+    super('TOKEN_CANNOT_FREEZE_RESERVE', 30, 'The token contract address itself cannot be frozen', 'token-cannot-freeze-reserve', 'token', rawMessage);
+    this.name = 'TokenCannotFreezeReserveError';
+  }
+}
+
+export class TokenUnauthorizedError extends UnauthorizedError {
+  constructor(rawMessage?: string) {
+    super(rawMessage, 'TOKEN_UNAUTHORIZED', 31, 'Caller lacks the required token role or authorization', 'token-unauthorized');
+    this.name = 'TokenUnauthorizedError';
+  }
+}
+
+export class TokenMetadataImmutableError extends ContractError {
+  constructor(rawMessage?: string) {
+    super('TOKEN_METADATA_IMMUTABLE', 32, 'Token name and symbol have been permanently locked', 'token-metadata-immutable', 'token', rawMessage);
+    this.name = 'TokenMetadataImmutableError';
+  }
+}
+
 // ─── Admin Contract Errors ──────────────────────────────────────────────────
 
 export class AdminRoleNotGrantedError extends ContractError {
@@ -371,6 +399,10 @@ const TOKEN_ERROR_MAP: Record<number, new (msg?: string) => ContractError> = {
   15: TokenPayloadExpiredError,
   16: TokenPayloadReplayedError,
   17: TokenUnknownTokenError,
+  24: TokenAccountFrozenError,
+  30: TokenCannotFreezeReserveError,
+  31: TokenUnauthorizedError,
+  32: TokenMetadataImmutableError,
 };
 
 const ADMIN_ERROR_MAP: Record<number, new (msg?: string) => ContractError> = {

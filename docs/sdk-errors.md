@@ -35,6 +35,7 @@ This document maps contract panic and simulation error codes emitted by `contrac
 | `TOKEN_PAYLOAD_EXPIRED` | 15 | `TokenPayloadExpiredError` | Batch payload execution max ledger sequence has expired. |
 | `TOKEN_PAYLOAD_REPLAYED` | 16 | `TokenPayloadReplayedError` | Batch payload nonce has already been used or is invalid. |
 | `TOKEN_UNKNOWN_TOKEN` | 17 | `TokenUnknownTokenError` | `rescue_tokens` was called on this contract's own token ID. |
+| `TOKEN_METADATA_IMMUTABLE` | 32 | `TokenMetadataImmutableError` | Token name and symbol have been permanently locked and cannot be updated. |
 
 ## Admin Contract Errors (`contracts/admin`)
 

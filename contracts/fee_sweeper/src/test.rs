@@ -177,3 +177,24 @@ fn test_invalid_config_and_admin_gating() {
     c.sweeper.set_config(&c.admin, &cfg);
     assert_eq!(c.sweeper.get_config().split_bps, 5_000);
 }
+
+#[test]
+fn test_compute_split_near_i128_max_no_overflow() {
+    // 50% of i128::MAX must not overflow or saturate to 0.01%.
+    let (treasury, vault) = compute_split(i128::MAX, 5_000);
+    assert_eq!(treasury + vault, i128::MAX);
+    // Exact floor(i128::MAX * 5_000 / 10_000) == (i128::MAX - 1) / 2
+    assert_eq!(treasury, (i128::MAX - 1) / 2);
+    assert_eq!(vault, (i128::MAX - 1) / 2 + 1);
+
+    // 80% of (i128::MAX - 1)
+    let balance = i128::MAX - 1;
+    let (t80, v20) = compute_split(balance, 8_000);
+    assert_eq!(t80 + v20, balance);
+    let expected_t80 = (balance / 10_000) * 8_000 + ((balance % 10_000) * 8_000) / 10_000;
+    assert_eq!(t80, expected_t80);
+
+    // 100% and 0% at i128::MAX
+    assert_eq!(compute_split(i128::MAX, 10_000), (i128::MAX, 0));
+    assert_eq!(compute_split(i128::MAX, 0), (0, i128::MAX));
+}

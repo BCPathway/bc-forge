@@ -588,7 +588,7 @@ fn test_rate_limit_counters_do_not_disturb_token_metadata() {
                 .has(&RateLimitKey::GlobalCount(op.clone())),
             "an unconfigured rate limit writes no counter"
         );
-        BcForgeRateLimit::internal_set_global_rate_limit(&env, &op, 10, 3_600);
+        BcForgeRateLimit::internal_set_global_rate_limit(&env, &op, 10, 3_600).unwrap();
     });
 
     client.mint(&admin, &holder, &100);
